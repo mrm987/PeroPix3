@@ -451,8 +451,9 @@ export function makeImageInput(
     const ride = get().riding();
     return {
       vibe_transfer: ride.vibes,
+      // ★이름은 NAI 로 안 나간다. 기록에 남아 「설정 불러오기」가 그 이름으로 되살린다 (`GalleryMeta.applyRecordedBase`)
       precise_references: ride.refs.map((r) => ({
-        image: r.image, mode: r.mode, strength: r.strength, fidelity: r.fidelity,
+        image: r.image, name: r.name, mode: r.mode, strength: r.strength, fidelity: r.fidelity,
       })),
       // ★사용자 토글이다 (8절). 꺼 두면 합이 1을 넘어도 값을 그대로 보낸다
       normalize_reference_strength: s.normalizeVibe,

@@ -473,10 +473,13 @@ function SceneActions({ floated, pad }: { floated?: boolean; pad?: boolean }) {
         }
         /* ★★베이스 이미지도 **그때 것**을 되살린다 (사용자 지시 2026-08-22). 그림에는 안 남고
              보낸 페이로드 기록에만 있다 (`GalleryMeta` 의 `applyRecordedBase` ★주).
-           ★미저장 그림에는 레코드가 없어 가져올 것도 없다 — `loadEnv` 와 같은 규칙이다. */
+           ★★미저장 그림은 **서버 메모리**에서 가져온다 (사용자 지시 2026-11-29: 미저장에서도 인페인트까지 되살린다).
+             열쇠가 없는 것(이 기능 전에 뽑은 것 · 업스케일 결과)은 이미지 입력을 건드리지 않는다. */
         loadBase={
           un
-            ? undefined
+            ? un.inputs_key
+              ? async () => await api(`/api/previews/inputs?key=${encodeURIComponent(un.inputs_key!)}`)
+              : undefined
             : async () =>
                 await api<{ image?: string }>(
                   `/api/workspaces/${encodeURIComponent(ws)}/base?file=${encodeURIComponent(file)}`,

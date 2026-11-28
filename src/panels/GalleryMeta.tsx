@@ -6,7 +6,7 @@ import { useGen } from "../store/gen";
 import { DEFAULT_CENTER } from "../lib/charPos";
 import { useGallery, type ImageMeta } from "../store/gallery";
 import { CHAR_COLOR, usePrompt, type Char } from "../store/prompt";
-import { useImageInput } from "../store/imageInput";
+import { useImageInput, type PreciseRef } from "../store/imageInput";
 import { useUi } from "../store/ui";
 import { copyText } from "../lib/floatWin";
 import { keepScroll, LEFT_SCROLL } from "../lib/keepScroll";
@@ -219,7 +219,9 @@ export function applyMetaVibes(m: ImageMeta) {
  *    그림에 없던 베이스가 섞인 채로 생성돼 「이 그림을 재현한다」가 어긋난다.
  *  ★되살아나는 것은 **전처리된 그림**이다 (해상도에 맞춰 리샘플·레터박스된 것). 그대로 다시
  *    뽑으면 같은 결과가 나오고, 그게 이 기능의 목적이다.
- *  ★강도 슬라이더는 **둘**이다 (`backend/nai.py` 의 인페인트 절) — 한 값으로 합치지 말 것. */
+ *  ★강도 슬라이더는 **둘**이다 (`backend/nai.py` 의 인페인트 절) — 한 값으로 합치지 말 것.
+ *  ★★**Precise Reference 도 되살린다** (사용자 지시 2026-11-29). 서버가 `references` 를 줄 때만이다:
+ *    빈 목록이면 비우고, 키가 없으면(이 기능 전에 만든 그림) 화면의 레퍼런스를 그대로 둔다. */
 export async function applyRecordedBase(
   got: {
     image?: string;
@@ -228,10 +230,17 @@ export async function applyRecordedBase(
     strength?: number;
     noise?: number;
     inpaint_strength?: number;
+    references?: Omit<PreciseRef, "on">[];
   } | null,
   name: string,
 ) {
   const im = useImageInput.getState();
+  if (Array.isArray(got?.references)) {
+    const refs = got.references;
+    useImageInput.setState({ refs: refs.map((r) => ({ ...r, name: r.name ?? "", on: true })) });
+    im.setRefOn(refs.length > 0);
+    if (refs.length) useUi.getState().reveal("left", "ref", false);
+  }
   if (!got?.image) {
     if (im.baseImage) im.clearBase();
     return;

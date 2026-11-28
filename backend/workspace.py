@@ -55,8 +55,10 @@ RECORDS_NAME = "records.jsonl"
 #:  ★★**지금은 `records.db` 다** (사용자 결정 2026-09-30, `recordsdb` 머리 주석). 이 이름은 옛
 #:    곁파일을 옮길 때만 쓴다 (`migrate_records`) — 옮긴 뒤에는 워크스페이스 휴지통으로 간다.
 ENV_NAME = "records-env.jsonl"
-#: 색인에서 빼고 `records.db` 로 보내는 필드
-HEAVY_KEYS = ("resolved", "env")
+#: 색인에서 빼고 `records.db` 로 보내는 필드.
+#:  ★`precise_references` 는 화면이 보낸 Precise Reference 그대로다 (그림 원본 · 갈래 · 세기 · fidelity).
+#:    「설정 불러오기」가 되살린다. 그림은 `records.db` 가 내용 해시로 한 벌만 둔다 (`recordsdb.BIG`)
+HEAVY_KEYS = ("resolved", "env", "precise_references")
 #: ★★**별표의 이력** (사용자 결정 2026-08-28). 별표는 `workspace.json` 한 곳에만 적혀서, 그 파일이
 #:  덮어써지면(실사고 2026-08-28: 다른 워크스페이스의 spec 이 이 이름으로 저장됐다) 되살릴 재료가
 #:  없었다. 저장할 때 별표 목록이 **바뀌었을 때만** 한 줄 덧붙인다 — 되돌릴 때는 마지막 줄을 본다.

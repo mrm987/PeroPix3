@@ -216,7 +216,7 @@ export function OptionsPanel({ only, host, refs }: {
       {/* v2 의 `Vibe / Character Ref` + `Base Image` 절 */}
       {/* ★걸린 그림을 알리는 딱지는 **생성 버튼 곁**이다 (`ImageInputBadge` → `GenerateFooter`) —
           이 묶음은 접히면 안이 통째로 언마운트돼서, 안에 두면 접힌 동안 아무 말도 못 한다 */}
-      <Category id="opt-img" label={t("options.catImage")} defaultFolded flashKey="base" flashQuiet spot={dragImg}>
+      <Category id="opt-img" label={t("options.catImage")} defaultFolded flashKey={["base", "ref"]} flashQuiet spot={dragImg}>
         <ImageInputPanel />
       </Category>
 

@@ -10,6 +10,7 @@ import asyncio
 import binascii
 import contextlib
 import base64
+import hashlib
 import io
 import json
 import math
@@ -84,7 +85,7 @@ from blocklib import BlockLib
 from wildcards import Wildcards
 import thumbs
 from thumbs import Pins
-from workspace import SpecCorrupt, SpecMismatch, Store, safe_name
+from workspace import HEAVY_KEYS, SpecCorrupt, SpecMismatch, Store, safe_name
 
 # MCP 설정에 적어 줄 **지금 이 서버의 포트** (--port 로 바뀐다)
 # ★리로드 모드에서는 워커가 `main()` 을 안 거치고 모듈만 다시 읽는다 — 포트를 환경에서 받는다
@@ -1485,7 +1486,8 @@ async def list_workspaces():
 #: 목록에서 빼는 무거운 항목 — 화면은 목록에서 이것들을 안 읽는다.
 #: ★2026-08-22 부터 이 값들은 애초에 색인에 없다 (`workspace.ENV_NAME`). 여기는 **안전망**으로
 #:   남긴다 — 쪼개기 전에 적힌 줄이나 옛 백업을 되돌린 파일이 섞여도 화면으로 새지 않는다.
-HEAVY_REC = ("resolved", "env")
+#: ★목록은 `workspace.HEAVY_KEYS` 하나다 — 두 벌로 두면 새 키가 한쪽에만 들어간다
+HEAVY_REC = HEAVY_KEYS
 
 
 def _light(rec: dict) -> dict:
@@ -1601,7 +1603,7 @@ async def gallery_env(ws: str, file: str):
 
 @app.get("/api/workspaces/{ws}/base")
 async def gallery_base(ws: str, file: str):
-    """그 그림을 뽑을 때의 **베이스 이미지**(i2i·인페인트). 없으면 전부 빈 값.
+    """그 그림을 뽑을 때의 **이미지 입력** — 베이스 이미지(i2i·인페인트)와 Precise Reference (`_inputs_of`).
 
     ★★그림에는 안 남는다 — NAI 가 돌려주는 PNG 의 Comment 에 베이스 그림은 없다.
       우리는 보낸 페이로드를 통째로 기록해 두므로(`resolved`) 거기서 꺼낸다
@@ -1612,22 +1614,33 @@ async def gallery_base(ws: str, file: str):
       `/meta` 나 `/env` 에 얹으면 목록을 훑을 때마다 딸려 온다.
     ★강도·노이즈는 페이로드의 **본이름 그대로** 읽는다 (`strength`·`noise`).
       인페인트는 마스크가 함께 있어야 그 모드로 돌아간다."""
-    heavy = await asyncio.to_thread(store.heavy_of, ws, file)
+    return _inputs_of(await asyncio.to_thread(store.heavy_of, ws, file))
+
+
+def _inputs_of(heavy: dict) -> dict:
+    """그림 한 장의 이미지 입력. 베이스가 없으면 `image` 가 빈 값이다.
+    ★저장된 그림(기록)과 미저장 그림(`_PREVIEW_INPUTS`)이 **같은 모양**을 낸다 — 「설정 불러오기」는 하나다."""
+    out: dict = {"image": ""}
     par = (heavy.get("resolved") or {}).get("parameters") or {}
     img = par.get("image")
-    if not isinstance(img, str) or not img:
-        return {"image": ""}
-    mask = par.get("mask")
-    mask = mask if isinstance(mask, str) else ""
-    out = {"image": img, "mask": mask, "mode": "inpaint" if mask else "img2img"}
-    # ★★슬라이더가 **둘**이다 (`nai.py` 의 인페인트 절): `strength` 는 img2img 슬라이더,
-    #   `inpaintImg2ImgStrength` 는 인페인트 슬라이더. 한 값으로 합치지 말 것.
-    #   ★인페인트는 `noise` 를 0 으로 눌러 보내므로 그 값을 되살려도 화면 값이 안 어긋난다.
-    for key, name in (("strength", "strength"), ("noise", "noise"),
-                      ("inpaintImg2ImgStrength", "inpaint_strength")):
-        v = par.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            out[name] = float(v)
+    if isinstance(img, str) and img:
+        mask = par.get("mask")
+        mask = mask if isinstance(mask, str) else ""
+        out = {"image": img, "mask": mask, "mode": "inpaint" if mask else "img2img"}
+        # ★★슬라이더가 **둘**이다 (`nai.py` 의 인페인트 절): `strength` 는 img2img 슬라이더,
+        #   `inpaintImg2ImgStrength` 는 인페인트 슬라이더. 한 값으로 합치지 말 것.
+        #   ★인페인트는 `noise` 를 0 으로 눌러 보내므로 그 값을 되살려도 화면 값이 안 어긋난다.
+        for key, name in (("strength", "strength"), ("noise", "noise"),
+                          ("inpaintImg2ImgStrength", "inpaint_strength")):
+            v = par.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[name] = float(v)
+    # ★★Precise Reference 는 **키가 있을 때만** 낸다 (사용자 지시 2026-11-29). 페이로드에서는 그림을 빼고 적으므로
+    #   (`recordsdb.UNRECORDED`) 화면이 보낸 것을 따로 남긴다 (`_generate_one` 의 `refs_rec`).
+    #   ★이 기능 전에 만든 그림에는 키가 없다. 그때 화면은 레퍼런스를 그대로 둔다 (빈 목록이면 비운다)
+    refs = heavy.get("precise_references")
+    if isinstance(refs, list):
+        out["references"] = refs
     return out
 
 
@@ -2143,6 +2156,11 @@ async def _generate_one(body: GenBody) -> dict:
         if body.enhance_from else None
     )
 
+    # ★★이 그림에 넣은 Precise Reference — **화면이 보낸 그대로** 남긴다 (`workspace.HEAVY_KEYS` 의 ★주).
+    #   페이로드의 것(`director_reference_images`)은 모델에 맞춰 다듬은 그림이고 갈래가 글로 들어 있어 화면으로 못 되돌린다
+    refs_rec = [{k: r[k] for k in ("image", "name", "mode", "strength", "fidelity") if k in r}
+                for r in body.precise_references if isinstance(r, dict)]
+
     # ★자동 저장을 끄면 **파일도 기록도 안 남긴다** — 미리보기로만 돌려준다 (v2 `auto_save`).
     #   골라서 저장하고 싶을 때 쓰는 것이라, 여기서 남기면 그 뜻이 사라진다.
     if not body.auto_save:
@@ -2165,6 +2183,8 @@ async def _generate_one(body: GenBody) -> dict:
                 #     **다른 그림의 구조**가 붙는다. 그래서 뽑을 때 것을 왕복시킨다
                 #     (구조뿐이라 작다. `resolved` 는 base64 가 들어 있어 여전히 안 보낸다).
                 "env": shot_env,
+                # ★★이미지 입력(베이스 · 마스크 · 레퍼런스)은 **열쇠만** 준다 (`_PREVIEW_INPUTS`). 그림이 들어 있어 크다
+                "inputs_key": _keep_inputs(recordsdb.recorded(payload), refs_rec),
                 "workspace": body.workspace}
 
     # ★씬 번호는 탐색기에서 순서를 만들고, **씬 이름**은 그 파일이 무엇인지 알려 준다
@@ -2193,6 +2213,7 @@ async def _generate_one(body: GenBody) -> dict:
             "resolved": recordsdb.recorded(payload),
             # ★위에서 한 번 정한 것을 쓴다 (`shot_env` 의 ★주) — 미저장으로 돌려준 것과 같아야 한다
             "env": shot_env,
+            "precise_references": refs_rec,
         },
     )
     return {"ok": True, "file": rel, "seed": seed, "bytes": len(data), "ts": ts,
@@ -2326,6 +2347,8 @@ class SavePreviewBody(BaseModel):
     #: ★뽑을 때의 화면 구조 — 생성 응답으로 나갔던 것이 그대로 돌아온다 (`_generate_one` 의 ★주).
     #:  저장 시점의 화면에서 새로 짜면 그 사이 프롬프트를 고쳤을 때 다른 그림의 구조가 붙는다.
     env: dict | None = None
+    #: ★뽑을 때의 이미지 입력을 찾는 열쇠 (`_PREVIEW_INPUTS`). 생성 응답으로 나갔던 것이 돌아온다
+    inputs_key: str | None = None
 
 
 @app.post("/api/save-preview")
@@ -2337,9 +2360,9 @@ async def save_preview(body: SavePreviewBody):
     ★**다시 인코딩하지 않는다.** 넘어온 바이트는 생성 때 `save_format`·품질까지 적용해
       만든 것이라(`_generate_one`), 여기서 또 만지면 화질이 한 번 더 깎인다.
       (v2 는 원본을 들고 있다가 저장 때 변환했다 — 우리는 그 단계가 이미 끝나 있다.)
-    ★`resolved`(그때 나간 페이로드)는 **안 싣는다.** 화면까지 왕복시키기에는 크고
-      (바이브·베이스 그림의 base64 가 들어 있다), 재현에 필요한 것은 PNG 안의 NAI
-      메타데이터가 이미 들고 있다."""
+    ★★`resolved`(그때 나간 페이로드)와 Precise Reference 는 **서버 메모리의 것**을 남긴다 (`_PREVIEW_INPUTS`).
+      화면까지 왕복시키기에는 크다 (베이스 · 레퍼런스 그림). 이것이 있어야 저장한 후에도 「설정 불러오기」가
+      베이스 · 마스크 · 레퍼런스를 되살린다 (사용자 지시 2026-11-29)."""
     try:
         data = base64.b64decode(body.b64)
     except Exception:
@@ -2354,6 +2377,7 @@ async def save_preview(body: SavePreviewBody):
 
     rel = store.store_output(body.workspace, body.scene_group, body.cell, body.cell_no, body.tab,
                              body.exclude_slot_number, fmt, data)
+    inputs = _PREVIEW_INPUTS.get(body.inputs_key or "") or {}
     rec = {
         "ts": datetime.now().isoformat(timespec="seconds"),
         "file": rel,
@@ -2365,6 +2389,9 @@ async def save_preview(body: SavePreviewBody):
         "seed": body.seed,
         # ★뽑을 때의 화면 구조 (위 `env` 의 ★주) — 이것이 있어야 「설정 불러오기」가 카드를 되살린다
         "env": body.env,
+        # ★없으면(열쇠가 없거나 앱을 다시 켰으면) 안 적힌다. `append_record` 는 None 을 건너뛴다
+        "resolved": inputs.get("resolved"),
+        "precise_references": inputs.get("precise_references"),
     }
     store.append_record(body.workspace, rec)
     # ★레코드를 통째로 돌려준다 — 화면이 목록을 다시 읽지 않고 한 줄만 얹으면 된다 (업스케일과 같다).
@@ -2377,6 +2404,44 @@ async def save_preview(body: SavePreviewBody):
 #:  이 프로세스는 살아 있어 돌려줄 수 있고, 앱을 끄면 함께 사라진다. **디스크에는 안 쓴다** — 자동 저장을 끈 뜻이다.
 #: ★상한이 없다 — 화면 쪽 목록에도 없고, 사용자가 지우거나 저장하면 양쪽에서 함께 빠진다.
 _PREVIEWS: dict[str, dict] = {}
+
+
+#: ★★미저장 그림의 **이미지 입력** — 뽑을 때 나간 페이로드(`resolved`)와 Precise Reference (사용자 지시 2026-11-29).
+#:  「설정 불러오기」가 베이스 · 마스크 · 레퍼런스를 되살리고(`/api/previews/inputs`), 「파일로 저장」이 기록에 그대로
+#:  남긴다 (자동 저장한 그림과 같은 모양). 화면에는 열쇠(`inputs_key`)만 간다.
+#: ★디스크에는 안 쓴다 (`_PREVIEWS` 와 같은 결정). 앱을 끄면 함께 사라진다.
+#: ★지우지 않는다. 미리보기를 지워도 `Ctrl+Z` 로 돌아온다. 그림은 내용이 같으면 한 벌만 두므로(`_PREVIEW_BLOBS`)
+#:  한 장마다 느는 것은 프롬프트 같은 작은 값뿐이다.
+_PREVIEW_INPUTS: dict[str, dict] = {}
+_PREVIEW_BLOBS: dict[str, str] = {}
+
+
+def _shared(v):
+    """큰 문자열(그림)은 내용이 같으면 이미 든 것을 쓴다 (`recordsdb.BIG` 과 같은 기준)."""
+    if isinstance(v, str):
+        if len(v) <= recordsdb.BIG:
+            return v
+        return _PREVIEW_BLOBS.setdefault(hashlib.sha1(v.encode("utf-8")).hexdigest(), v)
+    if isinstance(v, dict):
+        return {k: _shared(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_shared(x) for x in v]
+    return v
+
+
+def _keep_inputs(resolved: dict, refs: list[dict]) -> str:
+    key = uuid.uuid4().hex
+    _PREVIEW_INPUTS[key] = {"resolved": _shared(resolved), "precise_references": _shared(refs)}
+    return key
+
+
+@app.get("/api/previews/inputs")
+async def preview_inputs(key: str):
+    """미저장 그림의 이미지 입력. 저장된 그림의 `/api/workspaces/{ws}/base` 와 같은 모양이다 (`_inputs_of`)."""
+    got = _PREVIEW_INPUTS.get(key)
+    if got is None:
+        raise HTTPException(404, "그 미저장 그림의 이미지 입력이 없습니다")
+    return _inputs_of(got)
 
 
 class PreviewSyncBody(BaseModel):
