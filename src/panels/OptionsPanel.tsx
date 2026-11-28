@@ -242,15 +242,8 @@ export function OptionsPanel({ only, host, refs }: {
       <Category id="opt-save" label={t("options.catSave")} defaultFolded>
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--sp-4)" }}>
               <Group label={t("options.saveOptions")}>
-                {/* ★★내는 형식은 **PNG·WebP 둘뿐**이다 (사용자 결정 2026-08-23) — 공홈과 같다.
-                    JPG 는 투명이 없고 픽셀을 뭉개므로 **저장 형식에서 뺐다** (읽는 것은 그대로다).
-                    ★품질 칸도 함께 걷었다 — 둘 다 품질이라는 것이 없다 (PNG·**무손실** WebP).
-                      그래서 「투명이 사라진다」는 경고도 설 자리가 없어졌다. */}
-                <Select
-                  value={p.save_format === "webp" ? "webp" : "png"}
-                  options={[["png", "PNG"], ["webp", "WebP (Lossless)"]]}
-                  onChange={(v) => set("save_format", v)}
-                />
+                {/* ★★저장 형식은 **여기 없다** — 앱 설정의 「생성」 묶음이다 (사용자 지시 2026-11-29: 탭마다가 아니라 한 번에).
+                    탭마다 갈리는 생성 옵션 칸에 되돌리지 말 것 (`useUi.saveFormat`) */}
                 {/* ★그림을 공유할 때만 쓴다 — 지우면 그 그림으로 재생성할 수 없다 */}
                 <Check
                   label={t("options.stripMetadata")}

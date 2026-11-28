@@ -339,8 +339,10 @@ export const useQueue = create<S>((set, get) => ({
         /* ★★**그리는 중인 그림을 흘려 줄까** (`useUi.streamPreview`, 사용자 지시 2026-08-26).
            서버는 이 값으로 스트리밍 주소를 쓸지 정한다 (`backend/nai.generate_streaming`).
            ★끄면 결과는 그대로고 중간 그림만 안 온다 — **보는 방식**이라 매 요청에 실어 보낸다
-             (탭마다 갈릴 값이 아니라 지금 화면 설정이다). */
-        body: JSON.stringify({ base: { ...base, stream: useUi.getState().streamPreview }, items, count }),
+             (탭마다 갈릴 값이 아니라 지금 화면 설정이다).
+           ★★**저장 형식도 여기서 싣는다** (`useUi.saveFormat`, 사용자 지시 2026-11-29). 앱 전체에 하나라, 넣는 쪽이 준
+             값(옛 탭 옵션에 남은 `save_format`)을 덮는다. 생성이 모두 이 한 곳을 지나므로 따로 싣는 자리가 없다. */
+        body: JSON.stringify({ base: { ...base, stream: useUi.getState().streamPreview, save_format: useUi.getState().saveFormat }, items, count }),
       });
       job = String(r?.job_id ?? "");
     } catch (e) {

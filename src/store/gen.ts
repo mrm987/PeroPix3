@@ -41,8 +41,7 @@ export type GenParams = {
   transparent_bg: boolean;
   /** 프롬프트 앞에 `fur dataset, ` 를 붙인다 */
   furry_mode: boolean;
-  /** 저장 포맷 — png | jpg | webp */
-  save_format: string;
+  /* ★저장 형식은 여기 없다 — 앱 설정이다 (`useUi.saveFormat`, 사용자 지시 2026-11-29). 탭마다 두지 말 것 */
   /** JPG/WebP 품질 (1~100) */
   jpg_quality: number;
   /** ★켜면 알파 LSB 스테가노그래피까지 지운다 (backend/meta.strip) */
@@ -170,7 +169,6 @@ const DEFAULT_PARAMS: GenParams = {
   variety_plus: false,
   transparent_bg: false,
   furry_mode: false,
-  save_format: "png",
   jpg_quality: 95,
   strip_metadata: false,
   auto_save: true,

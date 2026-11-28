@@ -162,6 +162,11 @@ type Persisted = {
    *  기본은 끔 — 켜기 전의 동작(고른 자리 그대로)이 기본이다. `streamPreview` 와 같은
    *  성격(결과는 그대로, 보는 방식만)이라 같은 묶음에 둔다. */
   focusNewPending: boolean;
+  /** ★★생성물을 **어떤 형식으로 저장하나** — PNG · WebP(무손실) 둘뿐 (사용자 결정 2026-08-23).
+   *  ★앱 전체에 하나다 (사용자 지시 2026-11-29: *"저장 확장자를 매 탭에서 설정하는데 그냥 옵션쪽에서 한번에"*).
+   *    예전에는 탭마다의 생성 옵션(`gen.params.save_format`)이라 탭마다 다시 골라야 했다.
+   *  ★보내는 자리는 큐에 넣는 한 곳이다 (`store/queue` 의 `enqueue`). 생성 버튼·조수·인핸스·만화 컷이 다 거기를 지난다. */
+  saveFormat: "png" | "webp";
   /** 씬 줄의 PIP — 칸에 커서를 올리면 그 장이 떠 있는 창에 크게 뜬다 (v2 `pipModeEnabled`) */
   /** ★인핸스 창을 **마지막에 쓴 강도로** 연다 (v2 `enhanceLast`, index.html:24045).
    *  열 때마다 3 으로 되돌아가면 같은 값을 매번 다시 맞춰야 한다. 배율은 여기 없다 —
@@ -294,6 +299,7 @@ const DEFAULTS: Persisted = {
   fmView: "grid",
   streamPreview: true,
   focusNewPending: false,
+  saveFormat: "png",
   // v2 `enhanceLast` 의 초기값 그대로 (magnitude 3 = strength 0.5 · noise 0)
   enhanceLast: { mag: 3, adv: false, strength: 0.5, noise: 0 },
   maskBrush: 30,
@@ -338,10 +344,29 @@ function load(): Persisted {
       if (got.view && typeof got.view === "object") got.view = { ...DEFAULTS.view, ...got.view };
       // ★붓에 도구가 늘면(페인트통, 2026-09-22) 옛 저장본에 그 칸이 없다 — 기본값으로 채운다
       if (got.editorBrush && typeof got.editorBrush === "object") got.editorBrush = { ...DEFAULTS.editorBrush, ...got.editorBrush };
+      adoptSaveFormat(got);
       return { ...DEFAULTS, ...got };
     }
+    const fresh: Record<string, unknown> = {};
+    adoptSaveFormat(fresh);
+    return { ...DEFAULTS, ...fresh };
   } catch {}
   return DEFAULTS;
+}
+
+/** 저장 형식이 앱 설정이 되기 전에는 탭마다의 생성 옵션이었다. 앱 설정에 값이 없으면 **마지막으로 쓰던 탭의 형식**
+ *  (`store/gen` 이 담아 두는 생성 옵션)을 한 번 가져온다. 안 가져오면 WebP 로 쓰던 사람이 업데이트 후 말없이 PNG 로 저장하게 된다.
+ *  ★가져오면 **바로 적는다.** 생성 옵션이 다시 담길 때 옛 값이 빠지므로, 안 적어 두면 다음 부팅에 PNG 로 돌아간다 */
+function adoptSaveFormat(got: Record<string, unknown>) {
+  if (got.saveFormat === "png" || got.saveFormat === "webp") return;
+  let old: unknown;
+  try {
+    old = JSON.parse(localStorage.getItem("peropix.gen.params.v1") ?? "{}")?.save_format;
+  } catch {}
+  got.saveFormat = old === "webp" ? "webp" : "png";
+  try {
+    localStorage.setItem(KEY, JSON.stringify(got));
+  } catch {}
 }
 
 type S = Persisted & {
@@ -397,6 +422,7 @@ type S = Persisted & {
   setEditorBg: (v: string) => void;
   setStreamPreview: (v: boolean) => void;
   setFocusNewPending: (v: boolean) => void;
+  setSaveFormat: (v: "png" | "webp") => void;
   /** 그 방향에서 마지막에 고른 크기를 적어 둔다 */
   setSizeLast: (dir: "landscape" | "portrait" | "square", wh: [number, number]) => void;
   setLaneSide: (v: "bottom" | "right") => void;
@@ -597,6 +623,10 @@ export const useUi = create<S>((set, get) => ({
     set({ focusNewPending: v });
     get().commitLayout();
   },
+  setSaveFormat: (v) => {
+    set({ saveFormat: v });
+    get().commitLayout();
+  },
   setConvertLast: (v) => {
     set({ convertLast: { ...get().convertLast, ...v } });
     get().commitLayout();
@@ -697,7 +727,7 @@ export const useUi = create<S>((set, get) => ({
     const { leftWidth, rightWidth, leftCollapsed, rightCollapsed, cols, laneSize, laneLineW, lanePromptFold,
       laneHeight, artistH, artistOpen, artistColor, artistAlways, font, textScale, importPick, aiWidth, aiCollapsed,
       notifyDone, notifySound, notifyVolume, perSlot, curated, agentAuto, agentAskHard,
-      tagSuggest, artistPrefix, weightHl, fmView, streamPreview, focusNewPending, enhanceLast, maskBrush, convertLast, editLast, editorBrush, editorText,
+      tagSuggest, artistPrefix, weightHl, fmView, streamPreview, focusNewPending, saveFormat, enhanceLast, maskBrush, convertLast, editLast, editorBrush, editorText,
       editorBubble, editorSfx, editorBg, sizeLast, laneSide, laneWidth, laneColW, view } = get();
     try {
       localStorage.setItem(
@@ -734,6 +764,7 @@ export const useUi = create<S>((set, get) => ({
           fmView,
           streamPreview,
           focusNewPending,
+          saveFormat,
           enhanceLast,
           maskBrush,
           convertLast,

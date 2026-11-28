@@ -46,6 +46,7 @@ export function Settings({
   /** 그리는 중인 그림 보기 — ★결과를 바꾸지 않는 **보는 방식**이라 여기 산다 */
   const stream = useUi((s) => s.streamPreview);
   const focusNew = useUi((s) => s.focusNewPending);
+  const saveFormat = useUi((s) => s.saveFormat);
   const notify = useUi((s) => s.notifyDone);
   const sound = useUi((s) => s.notifySound);
   const setSound = useUi((s) => s.setNotifySound);
@@ -194,6 +195,17 @@ export function Settings({
                 </Group>
 
                 <Group label={t("settings.queue")} help={t("settings.notifyHint")}>
+                  {/* ★★**저장 형식** — 앱 전체에 하나다 (사용자 지시 2026-11-29: *"저장 확장자를 매 탭에서 설정하는데 그냥
+                      옵션쪽에서 한번에"*). 예전에는 탭마다의 생성 옵션(「저장 옵션」 묶음)이었다.
+                      ★내는 형식은 **PNG · WebP 둘뿐**이다 (사용자 결정 2026-08-23, 공홈과 같다). JPG 는 투명이 없고 픽셀을
+                        뭉개므로 뺐다 (읽는 것은 그대로다). 둘 다 품질이라는 것이 없다 (PNG · **무손실** WebP). */}
+                  <Line label={t("settings.saveFormat")}>
+                    {(["png", "webp"] as const).map((f) => (
+                      <Chip key={f} on={saveFormat === f} onClick={() => useUi.getState().setSaveFormat(f)} mark={`save-format-${f}`}>
+                        {f === "png" ? "PNG" : "WebP (Lossless)"}
+                      </Chip>
+                    ))}
+                  </Line>
                   {/* ★★**그리는 중인 그림 보기** (사용자 지시 2026-08-26:
                       *"스트리밍 온오프 옵션은 생성부가 아니고 옵션 패널에 넣어"*).
                       한때 생성 옵션 패널에 있었는데, 거기 있는 값들과 달리 **결과를 바꾸지

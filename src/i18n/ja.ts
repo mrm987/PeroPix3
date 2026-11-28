@@ -793,6 +793,7 @@ export const ja: Dict = {
     font: "フォント",
     textScale: "文字サイズ",
     queue: "生成",
+    saveFormat: "保存形式",
     agentAuto: "アシスタントの作業を自動承認",
     agentAskHard: "ただし取り消せないものは必ず確認",
     cliOpen: "アプリ外のツールを許可（ファイル・シェル・Web）",

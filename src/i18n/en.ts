@@ -795,6 +795,7 @@ export const en = {
     font: "Font",
     textScale: "Text size",
     queue: "Generation",
+    saveFormat: "Save as",
     agentAuto: "Auto-approve assistant actions",
     agentAskHard: "But always ask for what cannot be undone",
     cliOpen: "Allow tools outside the app (files, shell, web)",

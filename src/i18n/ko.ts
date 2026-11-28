@@ -819,6 +819,7 @@ export const ko: Dict = {
     font: "글꼴",
     textScale: "글자 크기",
     queue: "생성",
+    saveFormat: "저장 형식",
     agentAuto: "조수의 작업을 자동 승인",
     agentAskHard: "단, 되돌릴 수 없는 것은 언제나 묻기",
     cliOpen: "앱 밖 도구 허용 (파일·셸·웹)",
