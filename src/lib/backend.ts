@@ -1,9 +1,12 @@
 /** 백엔드 주소는 Rust 가 알려준다 — 프론트에 포트를 하드코딩하지 않는다.
  *  브라우저(vite dev)에서 열었을 땐 Tauri 가 없으므로 기본값으로 떨어진다. */
 
+import { BG_API } from "./bgRealm.ts";
+
 const FALLBACK = "http://127.0.0.1:8770";
 
-let cached: string | null = null;
+// ★숨은 창은 화면 창이 넘겨준 주소를 쓴다 (`lib/bgRealm` 의 머리)
+let cached: string | null = BG_API;
 
 export async function backendUrl(): Promise<string> {
   if (cached) return cached;

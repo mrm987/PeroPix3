@@ -113,6 +113,7 @@ defineAction({
   args: {
     sceneGroup: { type: "string", desc: "씬 그룹 **id** (이름은 탭마다 겹친다)", required: true },
     tab: { type: "string", desc: "어느 탭의 씬 그룹인지 — 이름으로 줄 때 함께 주면 정확하다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "hard",
   preview: (a) => {
@@ -135,6 +136,7 @@ defineAction({
     scene: { type: "string", desc: "씬 이름 또는 id", required: true },
     sceneGroup: { type: "string", desc: "어느 씬 그룹에서 — 비우면 지금 보고 있는 씬 그룹 (**id** 가 정확하다)" },
     tab: { type: "string", desc: "어느 탭의 씬 그룹인지 — 씬 그룹을 이름으로 줄 때 함께 준다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "hard",
   preview: (a) => {
@@ -280,7 +282,10 @@ defineAction({
   id: "set_per_slot",
   desc: "★**슬롯당 몇 장**을 뽑을지 정한다. 한 바퀴가 만드는 장 수 = 잠기지 않은 씬 × 이 값. "
     + "«씬마다 3장씩» 같은 요청이 이것이다.",
-  args: { n: { type: "number", desc: "1 이상", required: true } },
+  args: {
+    n: { type: "number", desc: "1 이상", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
+  },
   confirm: "none",
   run: async (a) => {
     const n = Math.max(1, Math.round(Number(a.n) || 0));
@@ -305,7 +310,7 @@ defineAction({
     + "지금 값은 `get_workspace` 의 `prompt.seqChars` 다. 끄면 예전처럼 한 장에 모인다.",
   args: {
     on: { type: "boolean", desc: "켤지(true) 끌지(false)", required: true },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -356,6 +361,7 @@ defineAction({
     + "지금 값은 `get_workspace` 의 `gen` 에 있다. 한 번에 여러 개를 줘도 된다.",
   args: {
     options: { type: "object", desc: "고칠 값들 — 예: {\"steps\": 28, \"seed\": 12345}", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -402,7 +408,7 @@ defineAction({
     + "고치고 또 넣어도 앞 배치는 그대로다. Anlas 가 들 수 있다.",
   args: {
     count: { type: "number", desc: "몇 바퀴. 기본 1" },
-    workspace: { type: "string", desc: "어디에 넣을지 — 비우면 지금 보고 있는 곳" },
+    workspace: { type: "string", desc: "어디에 넣을지 — 비우면 지금 열린 것. 다른 것을 주면 화면은 그대로 두고 거기로 넣는다" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹에 — 비우면 활성 씬 그룹" },
   },
   // ★★돈이 나가면 되돌릴 수 없다 — 그때만 `hard`
@@ -441,6 +447,7 @@ defineAction({
     before: { type: "string", desc: "이 씬 **앞**에 놓는다 — 비우면 맨 뒤" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹에서 — 비우면 지금 보고 있는 씬 그룹" },
     tab: { type: "string", desc: "어느 탭의 씬 그룹인지 — 씬 그룹을 이름으로 줄 때 함께 준다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -494,7 +501,10 @@ defineAction({
   id: "switch_tab",
   desc: "★**그 탭으로 옮겨 간다** (윗줄). 이어서 만드는 씬 그룹·씬과 생성이 **그 탭에** 걸린다. "
     + "«키키 탭에서 작업하자» 처럼 대상이 정해진 요청에서 먼저 부른다.",
-  args: { tab: { type: "string", desc: "탭 이름 또는 id", required: true } },
+  args: {
+    tab: { type: "string", desc: "탭 이름 또는 id", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
+  },
   confirm: "none",
   run: async (a) => {
     const ws = useWs.getState();
@@ -521,6 +531,7 @@ defineAction({
   args: {
     kind: { type: "string", desc: '"styles" | "characters" | "posesets"', required: true },
     card: { type: "string", desc: "카드 이름 또는 id", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -591,6 +602,7 @@ defineAction({
     + "★id 는 `get_workspace` 의 `characters[].id` 다. 이름은 하나에만 걸릴 때 받는다.",
   args: {
     character: { type: "string", desc: "캐릭터 칸 — **id** (이름도 받지만 겹치면 거절한다)", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "ask",
   preview: (a) => {
@@ -619,6 +631,7 @@ defineAction({
     card: { type: "string", desc: "씬 카드 — **id** (이름은 겹칠 수 있다)", required: true },
     sceneGroup: { type: "string", desc: "어느 씬 그룹에서 — 비우면 지금 보고 있는 씬 그룹 (**id** 가 정확하다)" },
     tab: { type: "string", desc: "어느 탭의 씬 그룹인지 — 씬 그룹을 이름으로 줄 때 함께 준다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "hard",
   preview: (a) => {
@@ -718,6 +731,7 @@ defineAction({
     what: { type: "string", desc: '"tab" | "sceneGroup" | "scene" | "sceneCard"', required: true },
     id: { type: "string", desc: "그것의 이름 또는 id", required: true },
     patch: { type: "object", desc: '고칠 값 — 예: {"name": "표정"} · {"locked": true}', required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -853,7 +867,7 @@ defineAction({
     + "(내용은 `edit_style_card` 로 고친다). 덱에는 아무것도 안 남는다.",
   args: {
     name: { type: "string", desc: "카드 이름 (비우면 기본 이름)" },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -885,7 +899,7 @@ defineAction({
   desc: "★**스타일 카드를 화면에서 뺀다** — 베이스 프롬프트·UC 가 함께 빠져 생성에 안 나간다. "
     + "블록 하나를 지우는 것은 `edit_style_card` 의 mode=\"remove\" 다. 되돌릴 수 있다.",
   args: {
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -919,7 +933,7 @@ defineAction({
     tags: { type: "string", desc: "태그들 — 쉼표로 구분", required: true },
     mode: { type: "string", desc: '"add"(기본, 뒤에 새 블록으로 붙임) · "replace"(지목한 블록의 태그를 갈아 끼움) · "remove"(그 블록을 걷어냄 — 되돌릴 수 있다)' },
     block: { type: "string", desc: "어느 블록을 — **블록 id** (`get_workspace` 가 블록마다 준다). ★블록 이름은 대개 다 같으므로 id 가 정본이다. 이름이 여럿에 걸리면 고르지 않고 되묻는다" },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -962,7 +976,7 @@ defineAction({
     + "(없는 이름은 만들면서 쓴다). 덱의 카드를 꽂는 것은 `apply_card` 다.",
   args: {
     name: { type: "string", desc: "캐릭터 이름 (비우면 「캐릭터 N」)" },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -997,7 +1011,7 @@ defineAction({
     tags: { type: "string", desc: "태그들 — 쉼표로 구분", required: true },
     mode: { type: "string", desc: '"add"(기본, 뒤에 새 블록으로 붙임) · "replace"(지목한 블록의 태그를 갈아 끼움) · "remove"(그 블록을 걷어냄 — 되돌릴 수 있다)' },
     block: { type: "string", desc: "어느 블록을 — **블록 id** (`get_workspace` 가 블록마다 준다). ★블록 이름은 대개 다 같으므로 id 가 정본이다. 이름이 여럿에 걸리면 고르지 않고 되묻는다" },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -1056,7 +1070,7 @@ defineAction({
     scene: { type: "string", desc: "씬 이름 또는 id", required: true },
     tags: { type: "string", desc: "첫 줄의 태그들 — 쉼표로 구분 (통째로 갈아 끼운다). 비우면 그대로" },
     lines: { type: "array", items: { type: "object" }, desc: "줄마다의 태그 — {dest, tags} 의 목록. 준 줄만 갈아 끼우고 나머지 줄은 그대로다. 비우면 그대로" },
-    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것 (다르면 거절한다)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
     tab: { type: "string", desc: "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭" },
     sceneGroup: { type: "string", desc: "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹" },
   },
@@ -1137,6 +1151,7 @@ defineAction({
     kind: { type: "string", desc: '"styles" | "characters" | "posesets"', required: true },
     source: { type: "string", desc: "무엇을 — styles 는 비움(스타일 카드는 하나) · characters 는 캐릭터 카드 id · posesets 는 씬 카드 id (`get_workspace` 의 `cards[].id`)" },
     name: { type: "string", desc: "덱에 저장될 이름 (비우면 화면의 이름)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "ask",
   preview: (a) => `「${String(a.name ?? "").trim() || "화면의 이름"}」 으로 덱(${String(a.kind ?? "")})에 새 카드를 저장합니다.`,
@@ -1246,6 +1261,7 @@ defineAction({
     mode: { type: "string", desc: '"img2img"(기본) · "inpaint"(마스크는 사용자가 칠한다)' },
     strength: { type: "number", desc: "얼마나 바꾸나 0~1 (기본 0.7). 낮을수록 원본에 가깝다" },
     noise: { type: "number", desc: "노이즈 0~1 (기본 0)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -1275,7 +1291,9 @@ defineAction({
   title: "베이스 그림을 뺍니다",
   desc: "★**걸어 둔 베이스 그림을 뺀다** — 마스크·Focused 사각형도 함께 빠진다. "
     + "«이어 그리기 그만»·«그림 빼고 처음부터» 가 이것이다.",
-  args: {},
+  args: {
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
+  },
   confirm: "none",
   run: async () => {
     const s = useImageInput.getState();
@@ -1298,6 +1316,7 @@ defineAction({
     image: { type: "string", desc: "어느 그림 — `set_base_image` 와 같은 꼴", required: true },
     strength: { type: "number", desc: "Reference Strength 0~1 (비우면 모델 기본값)" },
     info_extracted: { type: "number", desc: "Information Extracted 0.01~1 (비우면 모델 기본값). ★바꾸면 인코딩을 다시 굽는다(유료)" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -1339,6 +1358,7 @@ defineAction({
     },
     strength: { type: "number", desc: "Reference Strength (기본 1. V4.5 는 1 까지, V5 는 5 까지가 보통이다)" },
     fidelity: { type: "number", desc: "Fidelity 0~1 (기본 1). V5 는 받지 않는다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -1373,6 +1393,7 @@ defineAction({
   args: {
     kind: { type: "string", desc: '"vibe" · "reference"', required: true },
     which: { type: "string", desc: "몇 번째(1부터) 또는 이름", required: true },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -1400,6 +1421,7 @@ defineAction({
     kind: { type: "string", desc: '"vibe" · "reference"', required: true },
     which: { type: "string", desc: "몇 번째(1부터) 또는 이름", required: true },
     on: { type: "boolean", desc: "켤까(true) 끌까(false). 비우면 뒤집는다" },
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
   },
   confirm: "none",
   run: async (a) => {
@@ -1425,7 +1447,9 @@ defineAction({
   desc: "★**지금 탭에 걸려 있는 베이스 그림·바이브·정밀 레퍼런스**를 목록으로 준다. "
     + "빼거나 켜고 끄기 전에 이것으로 번호를 확인한다. "
     + "★이미지 입력은 **탭마다 따로**다 — 여기 나오는 것은 지금 보고 있는 탭 것이다.",
-  args: {},
+  args: {
+    workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
+  },
   confirm: "none",
   run: async () => {
     const v = imageInputs();

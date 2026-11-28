@@ -125,14 +125,8 @@ export type Opened = {
  *  비우면 지금 자리다 (턴 정렬이 이미 보낸 시점의 자리로 맞춰 놓았다).
  *  ★씬 그룹은 id 가 먼저다 — 이름은 탭마다 겹친다 (`lib/findAt`). 여럿이면 되묻는다. */
 export function openAddress(a: Record<string, unknown>): { error: ActionError } | Opened {
-  const wantWs = String(a.workspace ?? "").trim();
+  // ★`workspace` 는 여기 오기 전에 갈린다 — 다른 워크스페이스면 숨은 창에서 돌거나 거절된다 (`lib/bgWorkspace`)
   const ws = useWs.getState();
-  if (wantWs && wantWs !== ws.current)
-    return err(
-      "blocked",
-      `지금 열린 워크스페이스는 「${ws.current}」 입니다. 「${wantWs}」 를 고치려면 사용자가 그 워크스페이스를 열어야 합니다.`,
-      { retry: "never" },
-    );
   const wantTab = String(a.tab ?? "").trim();
   const wantSet = String(a.sceneGroup ?? a.set ?? "").trim();
   if (wantTab && !wantSet) {

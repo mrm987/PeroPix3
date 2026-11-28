@@ -594,7 +594,8 @@ class Tools:
             if gate is not None:
                 return gate
             try:
-                out = fn(args or {})
+                # ★되돌리기는 **부른 쪽의 자리**로 앱에 시킨다 — 바깥 에이전트면 화면 밖 워크스페이스로 간다 (`_undo_change`)
+                out = self._undo_change(args or {}, outside=outside) if n == "undo_change" else fn(args or {})
                 if inspect.isawaitable(out):
                     out = await out
                 return out if isinstance(out, dict) else {"result": out}
@@ -722,7 +723,8 @@ class Tools:
                 "create_tab",
                 "★**탭을 새로 만든다** (윗줄). 만들고 **그리로 옮겨 간다** — 이어서 "
                 "edit_style_card·edit_character·generate 를 부르면 이 탭에 걸린다. 앱이 켜져 있어야 한다.",
-                obj({"name": s("탭 이름 (비우면 기본 이름)")}),
+                obj({"name": s("탭 이름 (비우면 기본 이름)"),
+                     "workspace": s("어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)")}),
                 None,  # 앱에 시킨다 (아래 ★★주)
             ),
             (
@@ -731,7 +733,8 @@ class Tools:
                 "열고, 비우면 씬 없는 빈 씬 그룹이다. 앱이 켜져 있어야 한다.",
                 obj({"name": s("씬 그룹 이름 (비우면 기본 이름)"),
                      "scenes": arr("씬 이름들 — 비우면 씬 없이", {"type": "string"}),
-                     "tab": s("어느 탭 아래에 — 비우면 지금 보고 있는 탭")}),
+                     "tab": s("어느 탭 아래에 — 비우면 지금 보고 있는 탭"),
+                     "workspace": s("어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)")}),
                 None,
             ),
             (
@@ -739,7 +742,8 @@ class Tools:
                 "★**씬 칸을 하나 더한다.** `sceneGroup` 을 비우면 지금 보고 있는 씬 그룹에. "
                 "앱이 켜져 있어야 한다.",
                 obj({"name": s("씬 이름 (비우면 기본 이름)"),
-                     "sceneGroup": s("어느 씬 그룹에 — 비우면 지금 보고 있는 씬 그룹")}),
+                     "sceneGroup": s("어느 씬 그룹에 — 비우면 지금 보고 있는 씬 그룹"),
+                     "workspace": s("어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)")}),
                 None,
             ),
             (
@@ -749,7 +753,7 @@ class Tools:
                 "**거기로** 넣는다 (화면은 안 옮긴다). 앱이 켜져 있어야 한다. Anlas 가 든다 — "
                 "사용자가 장수를 말했을 때만 쓴다.",
                 obj({"count": n("몇 바퀴. 기본 1"),
-                     "workspace": s("어디에 넣을지 — 비우면 지금 보고 있는 곳"),
+                     "workspace": s("어디에 넣을지 — 비우면 지금 열린 것. 다른 것을 주면 화면은 그대로 두고 거기로 넣는다"),
                      "sceneGroup": s("어느 씬 그룹에 넣을지 — 비우면 그 워크스페이스의 활성 씬 그룹")}),
                 None,  # 앱에 시킨다 (아래 _call_app)
             ),
@@ -1056,11 +1060,14 @@ class Tools:
             return {"items": []}
         return {"items": self.log.rows(int(a.get("limit", 10) or 10))}
 
-    async def _undo_change(self, a: dict) -> dict:
+    async def _undo_change(self, a: dict, outside: bool = False) -> dict:
         """이력 하나를 되돌린다.
 
         ★★**되돌릴 수 있는 것만** 되돌린다. 이미 Anlas 를 쓴 생성처럼 못 되돌리는 것은
-          까닭을 말하고 끝낸다 — 조용히 아무것도 안 하면 사용자는 됐다고 믿는다."""
+          까닭을 말하고 끝낸다 — 조용히 아무것도 안 하면 사용자는 됐다고 믿는다.
+        ★★**고친 그 워크스페이스로** 되돌린다 (2026-11-28). 앱에 다시 시키는 인자에 이력의 `at.workspace` 를 싣는다 —
+          안 실으면 지금 화면에 열린 워크스페이스의 같은 id(새 워크스페이스는 `tab_1`·`ch_1` 로 시작한다)를 고친다.
+          바깥 에이전트가 화면 밖에서 고친 것은 화면 밖에서 되돌리고(`lib/bgWorkspace`), 앱 안 조수는 다른 워크스페이스면 거절된다."""
         if not self.log:
             return fail("blocked", "변경 이력이 없습니다.", retry="never")
         row = self.log.get(str(a["id"]))
@@ -1070,6 +1077,7 @@ class Tools:
             return fail("blocked", f"되돌릴 수 없습니다: {row.get('why') or row.get('did')}", retry="never")
         at = row.get("at") or {}
         kind = at.get("kind")
+        where = {"workspace": at["workspace"]} if at.get("workspace") else {}
 
         # ★★**되돌리는 법을 변경이 스스로 들고 온다** (2026-08-25).
         #   `before` 가 `{action, args}` 면 그 액션을 그 인자로 부르면 되돌아간다 —
@@ -1077,7 +1085,8 @@ class Tools:
         #   ★갈래마다 되돌리는 코드를 새로 적지 않아도 되고, 액션이 늘어도 여기가 안 늘어난다.
         undo = row.get("before")
         if isinstance(undo, dict) and undo.get("action") and isinstance(undo.get("args"), dict):
-            r = await self.app.do(str(undo["action"]), dict(undo["args"]), timeout=120.0)
+            r = await self.app.do(str(undo["action"]), {**where, **dict(undo["args"])},
+                                  timeout=120.0, ask=not outside)
             if r.get("error"):
                 return r
             did = f"되돌림 — {row.get('did')}"
@@ -1104,7 +1113,7 @@ class Tools:
             before = row.get("before")
             if not isinstance(before, dict):
                 return fail("blocked", "되돌릴 내용이 남아 있지 않습니다.", retry="never")
-            r = await self.app.do("restore_prompt", before, timeout=120.0)
+            r = await self.app.do("restore_prompt", {**where, **before}, timeout=120.0, ask=not outside)
             if r.get("error"):
                 return r
             did = f"되돌림 — {row.get('did')}"
@@ -1385,6 +1394,8 @@ def system_prompt(support: str = "", guide_block: str = "", lang: str = "") -> s
 #  ★★「먼저 get_workspace」를 걷었다 (사용자 지적 2026-10-12): 새 대화에서도 조수가 워크스페이스부터 읽고
 #    거기 남은 지난 작업을 이어 하려 했다. 요청이 있을 때 그 요청에 필요한 것만 읽는다 (첫 원칙).
 #  ★문구는 실측으로 다듬어진 것이다. "정리"하지 말고, 바꿀 때는 까닭을 남길 것.
+#  ★「From outside the app」 단락 (2026-11-28): 바깥 에이전트에는 `[screen]` 줄이 없어, 주소 없이 보낸 레퍼런스·씬 잠금이
+#    사용자가 그때 열어 둔 다른 워크스페이스에 걸렸다 (2026-11-27). 화면 밖 워크스페이스 작업은 `lib/bgWorkspace`.
 SYSTEM = """You are the assistant inside PeroPix 3.0, an image generation app.
 The user makes art with NovelAI (NAI); a prompt is **Danbooru tags** joined by commas.
 
@@ -1438,6 +1449,13 @@ Principles:
   When the user says a change is not there, the first thing to check is whether you edited a
   different address - re-read and compare, do not restate what you did.
   It holds their tabs, pose slots and prompt blocks exactly as they are.
+- ★★**From outside the app (an MCP client) your messages carry no `[screen]` line**, and the user
+  may be looking at a different workspace than the one you work in. Pass `workspace` on **every**
+  call that touches a workspace (prompt and scene edits, image inputs, generation options,
+  generate). When it is not the one open on screen, the app does the work there in the background
+  and leaves the user's screen alone; without `workspace` the call lands in whatever is open.
+  Image inputs (base image, vibes, references) are held in memory only and are dropped when the
+  user opens that workspace or you move on to another one - add them right before you generate.
 - **Danbooru tags are the default** - they reproduce best. Look one up with **search_tags**
   first and prefer what you find. Words outside the dictionary are allowed; just be clear
   about which ones you confirmed and which you did not. Write tags with spaces, not

@@ -398,6 +398,14 @@ async function flushSpec(out: Record<string, unknown>) {
  */
 // ★플러그인 호스트(`lib/pluginHost`)도 이 창구를 쓴다 — `ask=false` 로, 승인 카드를 지나지 않는다 (2026-09-07)
 export async function runAction(action: string, args: Record<string, any>, ask = true): Promise<Record<string, unknown>> {
+  /* ★★**다른 워크스페이스를 가리키면 화면을 옮기지 않고 숨은 창에서 한다** — 바깥 에이전트(MCP)만이다
+     (사용자 지시 2026-11-28, `lib/bgWorkspace`). 앱 안 조수가 가리키면 거절한다 (생성만은 예전처럼 넣는다). */
+  const { routeWorkspace } = await import("../lib/bgWorkspace");
+  const away = await routeWorkspace(action, args, ask, () => runHere(action, args, ask));
+  return away ?? runHere(action, args, ask);
+}
+
+async function runHere(action: string, args: Record<string, any>, ask: boolean): Promise<Record<string, unknown>> {
   /* ★★**보낸 시점의 화면이 「지금 자리」다** (사용자 지시 2026-09-07). 사용자가 말을 건 뒤 탭을
      옮겨도 조수의 편집·생성은 말을 건 그 자리에 간다 — 실행 직전에 화면을 그 주소로 맞춘다
      (`lib/promptEdit.alignToTurn`). 워크스페이스가 다르면 거절이다.

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, backendUrl, type TrashEntry } from "../lib/backend";
+import { IN_BG } from "../lib/bgRealm";
 import { imgUrl } from "../lib/imgUrl";
 import { useSceneFocus } from "./sceneFocus";
 import { usePrompt, defaultBase, defaultUc, type Char, type Thumb } from "./prompt";
@@ -1090,6 +1091,22 @@ export const onBeforeWsSwitch = (fn: () => void) => {
   beforeWsSwitch.push(fn);
 };
 
+/** 그 워크스페이스를 **숨은 창이 들고 있으면 놓게 한다** (`lib/bgWorkspace`).
+ *
+ *  ★화면이 그 워크스페이스를 열거나 · 이름을 바꾸거나 · 지우거나 · 탭을 받기 **전에** 부른다. 숨은 창이 같은
+ *    파일을 들고 있으면 둘 중 나중에 저장한 쪽이 이긴다.
+ *  ★돌려받은 함수는 **일이 끝나면** 부른다. 그때까지 숨은 창은 그 워크스페이스를 다시 못 연다.
+ *  ★`workspace.ts` 는 그 파일을 값으로 못 부른다 (순환) — `onBeforeWsSwitch` 와 같은 등록 방식이다. */
+type WsGate = (name: string) => Promise<() => void>;
+const wsGates: WsGate[] = [];
+export const onWsGate = (fn: WsGate) => {
+  wsGates.push(fn);
+};
+async function enterWs(name: string): Promise<() => void> {
+  const outs = await Promise.all(wsGates.map((g) => g(name).catch(() => () => {})));
+  return () => outs.forEach((f) => f());
+}
+
 export const useWs = create<S>((set, get) => ({
   list: [],
   current: "",
@@ -1148,48 +1165,56 @@ export const useWs = create<S>((set, get) => ({
 
   async open(name) {
     if (get().current === name) return;
-    // ★떠나기 **전에** 지금 탭의 생성 옵션을 담는다 (`onBeforeWsSwitch` 의 ★★주)
-    for (const fn of beforeWsSwitch) fn();
-    await flushSave(get); // ★밀린 편집을 먼저 쓴다 (아래 flushSave 주석)
-    set({ loading: true });
-    let r: { spec: Spec | null; records: Rec[]; recovered?: string | null };
+    // ★숨은 창이 그것을 들고 있으면 먼저 놓게 한다 (`onWsGate` 의 ★★주)
+    const leave = await enterWs(name);
     try {
-      r = await api(`/api/workspaces/${encodeURIComponent(name)}`);
-    } catch (e) {
-      /* ★★**여기서 `loading` 을 안 끄면 영영 로딩 화면이다** (제보 2026-11-04: 파일이 깨진 워크스페이스를 누르면
-           무한로딩이고 아무 안내가 없었다). 422 는 파일이 깨졌고 되살릴 사본도 없다는 뜻이다 (`Store.load`). */
-      set({ loading: false });
-      const why = String((e as Error).message);
-      if (why.startsWith("422")) void explainCorrupt(name, why);
-      else toast(t("gate.readFailed", { name }), "warn");
-      return;
+      // ★떠나기 **전에** 지금 탭의 생성 옵션을 담는다 (`onBeforeWsSwitch` 의 ★★주)
+      for (const fn of beforeWsSwitch) fn();
+      await flushSave(get); // ★밀린 편집을 먼저 쓴다 (아래 flushSave 주석)
+      set({ loading: true });
+      let r: { spec: Spec | null; records: Rec[]; recovered?: string | null };
+      try {
+        r = await api(`/api/workspaces/${encodeURIComponent(name)}`);
+      } catch (e) {
+        /* ★★**여기서 `loading` 을 안 끄면 영영 로딩 화면이다** (제보 2026-11-04: 파일이 깨진 워크스페이스를 누르면
+             무한로딩이고 아무 안내가 없었다). 422 는 파일이 깨졌고 되살릴 사본도 없다는 뜻이다 (`Store.load`). */
+        set({ loading: false });
+        const why = String((e as Error).message);
+        if (why.startsWith("422")) void explainCorrupt(name, why);
+        else toast(t("gate.readFailed", { name }), "warn");
+        return;
+      }
+      noteRecovered(name, r.recovered);
+      if (!r.spec) {
+        /* ★★서버가 spec 을 못 줬다고 **새 spec 을 만들어 그 이름으로 저장하지 않는다** (2026-08-28).
+           예전의 `r.spec ?? newSpec(name)` 은 읽기가 한 번만 헛돌아도(파일 교체 순간·잠금) 그
+           워크스페이스를 빈 탭 하나로 덮는 길이었다. 만드는 창구는 `create` 하나다. */
+        set({ loading: false });
+        toast(t("gate.readFailed", { name }), "warn");
+        return;
+      }
+      const spec = migrate(r.spec);
+      clearUndo(); // ★다른 워크스페이스의 파일·블록을 되살리면 안 된다
+      const tabs = get().openWs.includes(name) ? get().openWs : [...get().openWs, name];
+      saveTabs(tabs);
+      saveActive(name); // 켤 때 여기로 돌아온다
+      // ★같은 경로를 가리키는 줄은 **하나로 접어** 들인다 (`dedupeByFile` 의 ★★주)
+      set({ current: name, spec, records: dedupeByFile(r.records ?? []), loading: false, openWs: tabs });
+      // ★AI 파일 도구의 기준을 알려 준다 — 백엔드는 어느 워크스페이스를 보고 있는지 모른다
+      //   (사용자 지시 2026-08-08: 정리는 워크스페이스 안에서만)
+      // ★숨은 창은 알리지 않는다 — 기준은 사용자가 보고 있는 워크스페이스다 (`lib/bgWorkspace`)
+      if (!IN_BG)
+        void api("/api/agent/workspace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        }).catch(() => {});
+      // ★프롬프트는 **탭이** 들고 있다 — 활성 탭의 것을 편집기로 밀어 넣는다
+      const tab = spec.sceneGroups.find((t) => t.id === spec.activeSceneGroup) ?? spec.sceneGroups[0];
+      usePrompt.getState().load(promptOf(spec, tab));
+    } finally {
+      leave();
     }
-    noteRecovered(name, r.recovered);
-    if (!r.spec) {
-      /* ★★서버가 spec 을 못 줬다고 **새 spec 을 만들어 그 이름으로 저장하지 않는다** (2026-08-28).
-         예전의 `r.spec ?? newSpec(name)` 은 읽기가 한 번만 헛돌아도(파일 교체 순간·잠금) 그
-         워크스페이스를 빈 탭 하나로 덮는 길이었다. 만드는 창구는 `create` 하나다. */
-      set({ loading: false });
-      toast(t("gate.readFailed", { name }), "warn");
-      return;
-    }
-    const spec = migrate(r.spec);
-    clearUndo(); // ★다른 워크스페이스의 파일·블록을 되살리면 안 된다
-    const tabs = get().openWs.includes(name) ? get().openWs : [...get().openWs, name];
-    saveTabs(tabs);
-    saveActive(name); // 켤 때 여기로 돌아온다
-    // ★같은 경로를 가리키는 줄은 **하나로 접어** 들인다 (`dedupeByFile` 의 ★★주)
-    set({ current: name, spec, records: dedupeByFile(r.records ?? []), loading: false, openWs: tabs });
-    // ★AI 파일 도구의 기준을 알려 준다 — 백엔드는 어느 워크스페이스를 보고 있는지 모른다
-    //   (사용자 지시 2026-08-08: 정리는 워크스페이스 안에서만)
-    void api("/api/agent/workspace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    }).catch(() => {});
-    // ★프롬프트는 **탭이** 들고 있다 — 활성 탭의 것을 편집기로 밀어 넣는다
-    const tab = spec.sceneGroups.find((t) => t.id === spec.activeSceneGroup) ?? spec.sceneGroups[0];
-    usePrompt.getState().load(promptOf(spec, tab));
   },
 
   async create(input?: string) {
@@ -1216,14 +1241,21 @@ export const useWs = create<S>((set, get) => ({
    *  열려 있지 않은 것은 서버 폴더·목록만 바뀌고, 열려 있으면 탭·현재 이름까지 따라간다. */
   async renameWs(old, name) {
     if (!name.trim() || name === old) return;
-    const r = await api<{ name: string }>(
-      `/api/workspaces/${encodeURIComponent(old)}/rename`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      },
-    );
+    // ★숨은 창이 옛 이름으로 들고 있으면 놓게 한다 — 안 그러면 옛 이름으로 저장해 폴더를 도로 만든다
+    const leave = await enterWs(old);
+    let r: { name: string };
+    try {
+      r = await api<{ name: string }>(
+        `/api/workspaces/${encodeURIComponent(old)}/rename`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        },
+      );
+    } finally {
+      leave();
+    }
     const { items } = await api<{ items: WsInfo[] }>("/api/workspaces");
     // ★탭도 새 이름으로 — 옛 이름이 탭에 남으면 눌러도 없는 워크스페이스를 부른다
     const tabs = get().openWs.map((n) => (n === old ? r.name : n));
@@ -1245,10 +1277,17 @@ export const useWs = create<S>((set, get) => ({
     // ★열려 있던 탭 줄을 **지우기 전에** 적어 둔다 — 되돌릴 때 폴더만 살아나고 탭이
     //   안 돌아오면 "되돌렸다"고 말해 놓고 화면은 그대로인 상태가 된다
     const hadTabs = get().openWs;
-    const r = await api<{ trashed: TrashEntry[]; left?: boolean }>(
-      `/api/workspaces/${encodeURIComponent(name)}`,
-      { method: "DELETE" },
-    );
+    // ★숨은 창이 들고 있으면 놓게 한다 — 안 그러면 지운 이름으로 저장해 폴더를 도로 만든다
+    const leave = await enterWs(name);
+    let r: { trashed: TrashEntry[]; left?: boolean };
+    try {
+      r = await api<{ trashed: TrashEntry[]; left?: boolean }>(
+        `/api/workspaces/${encodeURIComponent(name)}`,
+        { method: "DELETE" },
+      );
+    } finally {
+      leave();
+    }
     const { items } = await api<{ items: WsInfo[] }>("/api/workspaces");
     set({ list: items });
     /* ★★**못 비웠으면 말해 준다** (사용자 지시 2026-09-15: *"그냥 삭제를 하면 확실하게 해당
@@ -1865,6 +1904,8 @@ export const useWs = create<S>((set, get) => ({
     set({ spec: gone });
     if (before.activeTab === tabId) usePrompt.getState().load(promptOf(gone, activeGroupOf(gone)));
     moveBusy = cur;   // ★이 워크스페이스의 자동 저장을 멈춘다 — 임시 상태를 서버에 쓰면 안 된다
+    // ★받는 쪽을 숨은 창이 들고 있으면 놓게 한다 — 옮겨 온 탭을 옛 spec 으로 덮어쓴다
+    const leave = await enterWs(to);
     try {
       // ★끝날 때까지 **조작을 잠근다** (`store/busy` 의 ★★주) — 그 사이의 편집은 갈 곳이 없다
       const r = await withBusy(t("busy.movingTab", { name: tab.name }), () =>
@@ -1890,6 +1931,7 @@ export const useWs = create<S>((set, get) => ({
       }
       toast(t("tab.moveFailed", { name: tab.name, why: String(e) }), "warn");
     } finally {
+      leave();
       moveBusy = null;
       if (saveHeld) {
         saveHeld = false;
