@@ -2214,6 +2214,8 @@ class UpscaleBody(BaseModel):
     enhance_of: str | None = None
     #: 어느 NAI 계정으로 (`GenBody.account` 와 같다)
     account: str | None = None
+    #: 저장 형식 — 앱 설정 하나를 따른다 (`useUi.saveFormat`, 사용자 지시 2026-11-29). png | webp
+    save_format: str = "png"
 
 
 @app.post("/api/upscale")
@@ -2242,16 +2244,31 @@ async def upscale_image(body: UpscaleBody):
         png = await nai.upscale(base64.b64encode(raw).decode(), w, h, nai_token(body.account))
     except RuntimeError as e:
         raise HTTPException(502, str(e))
+    # ★★**저장 형식은 생성과 같다** (사용자 지시 2026-11-29: 업스케일도 설정을 따르게). 예전에는 언제나 PNG 였다.
+    #   WebP 로 바꿀 때는 생성과 같이 무손실이고, 그림에 든 메타데이터와 NAI 청크를 옮겨 준다 (`_generate_one`).
+    #   ★메타데이터가 없는 그림은 빈 메타데이터를 새로 박지 않고 형식만 바꾼다
+    fmt = "webp" if body.save_format.lower() == "webp" else "png"
+    if fmt == "webp":
+        with Image.open(io.BytesIO(png)) as _im:
+            chunks = dict(_im.info)
+        got = meta.read_raw(png)
+        if got:
+            png = meta.write(png, got, "WEBP", 95, chunks)
+        else:
+            with Image.open(io.BytesIO(png)) as _im:
+                buf = io.BytesIO()
+                _im.save(buf, format="WEBP", lossless=True)
+                png = buf.getvalue()
     if body.b64:
         # ★저장하지 않은 그림의 결과는 **미리보기로** 돌려준다 — 화면이 원본 곁(같은 씬)에 미저장으로 얹는다
-        return {"ok": True, "file": None, "b64": base64.b64encode(png).decode(), "fmt": "png",
+        return {"ok": True, "file": None, "b64": base64.b64encode(png).decode(), "fmt": fmt,
                 "size": [w * 4, h * 4], "workspace": body.workspace,
                 "ts": datetime.now().isoformat(timespec="seconds")}
 
     # 원본과 **같은 폴더**에 남긴다 — 버전이라 자리가 갈리면 찾기 어렵다.
     # ★접두를 따로 둔다(`up_001.png`) — 세트 탭의 셀 번호(`003-002.png`)와 섞이면
     #   폴더만 보고는 무엇이 무엇인지 알 수 없다. 구분자는 옛 `_` 그대로다 (`SEQ_SEP` 는 씬 그림의 것).
-    path = store.next_name(src.parent, "up", "png", sep="_")
+    path = store.next_name(src.parent, "up", fmt, sep="_")
     path.write_bytes(png)
     rel = store.rel(body.workspace, path)
 

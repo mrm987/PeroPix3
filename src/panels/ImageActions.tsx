@@ -268,7 +268,7 @@ export function ImageActions({
           const r = await api<{ b64: string; fmt: string; ts: string }>("/api/upscale", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ workspace: upscale.ws, b64: pv.preview.b64, account: currentAccountId() }),
+            body: JSON.stringify({ workspace: upscale.ws, b64: pv.preview.b64, account: currentAccountId(), save_format: useUi.getState().saveFormat }),
           });
           // 원본과 같은 씬 · 같은 저장 자리 · 같은 구조 (저장된 그림의 업스케일이 원본에서 물려받는 것과 같다)
           usePreviews.getState().add({
@@ -283,7 +283,8 @@ export function ImageActions({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           // ★그 워크스페이스의 계정으로 — 잔액을 그쪽에서 쓴다 (`store/accounts`)
-          body: JSON.stringify({ workspace: upscale.ws, file: f, account: currentAccountId() }),
+          // ★저장 형식은 생성과 같은 앱 설정이다 (`useUi.saveFormat`)
+          body: JSON.stringify({ workspace: upscale.ws, file: f, account: currentAccountId(), save_format: useUi.getState().saveFormat }),
         });
         // ★목록을 **다시 읽지 않는다** — 서버가 돌려준 레코드 한 줄만 얹으면 화면이 따라온다
         useWs.getState().addRecord(r.record);
