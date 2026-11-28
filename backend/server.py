@@ -2896,7 +2896,8 @@ def _sent_from_record(ws: str, file: str) -> dict:
       **짐작**했다 — 사용자 UC 가 마침 Heavy 본문으로 시작하면 안 쓴 프리셋이 Heavy 로 읽혔고,
       본문을 손대 놓았으면 언제나 None 이 됐다 (사용자 지적 2026-08-21).
     ★우리 워크스페이스 그림은 보낸 페이로드를 통째로 기록해 두므로 짐작할 이유가 없다.
-      밖에서 가져온 그림에는 기록이 없어 예전처럼 짐작한다."""
+      밖에서 가져온 그림에는 기록이 없어 그림에 남은 `tag_hint_*` 를 보고, 없으면 짐작한다
+      (`meta.normalize`)."""
     # ★무거운 것은 `records.db` 에 있다 (`recordsdb` 머리 주석)
     res = store.heavy_of(ws, file).get("resolved") or {}
     par = res.get("parameters") or {}

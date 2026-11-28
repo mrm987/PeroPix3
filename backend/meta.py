@@ -320,7 +320,7 @@ def _json_in_exif(img: Image.Image) -> dict | None:
 #   Curated 에서 Human Focus 다). 보내는 표와 읽는 표가 갈리면 왕복이 조용히 깨진다.
 
 
-def _quality_patterns(model: str) -> list[tuple[str, str, bool]]:
+def _quality_patterns(model: str, only: str | None = None) -> list[tuple[str, str, bool]]:
     """그 모델의 퀄리티 접미사 후보 — `(문자열, 프리셋 id, 투명배경인가)`.
 
     ★**Enhance 변형을 먼저** 본다 (긴 쪽이 먼저 걸려야 한다).
@@ -329,10 +329,16 @@ def _quality_patterns(model: str) -> list[tuple[str, str, bool]]:
       · 투명 배경만 켜고 퀄리티는 끈 조합이 있다 (꼬리가 `, transparent background` 하나뿐).
         하나로 뭉치면 되읽을 때 퀄리티 태그가 저절로 켜진다.
       · 공홈 V5 는 퀄리티 프리셋이 `standard`·`light` 둘이라, **어느 쪽이었는지**까지
-        되살려야 다시 그렸을 때 같은 문자열이 나간다."""
+        되살려야 다시 그렸을 때 같은 문자열이 나간다.
+    ★`only` 를 주면 **그 프리셋 id 의 후보만** 돌려준다 (그림에 남은 `tag_hint_qt`).
+      그때는 모델을 몰라도 접미사마다 제 id 를 단다 — 어느 프리셋 것인지는 표가 안다."""
     # ★★그 모델의 프리셋을 **전부** 대 본다. 모델을 모르면 아는 접미사 전부.
     if model:
         pairs = [(pid, s) for pid, s in nai.quality_presets(model) if s]
+    elif only:
+        pairs = list(dict.fromkeys(
+            (pid, s) for plist in nai.QUALITY_PRESETS.values() for pid, s in plist if s
+        ))
     else:
         # 모델을 모르면 id 를 특정할 수 없다 — standard 로 본다 (다시 그릴 때 기본값이다)
         pairs = [("standard", s) for s in nai.ALL_QUALITY_SUFFIXES]
@@ -346,6 +352,8 @@ def _quality_patterns(model: str) -> list[tuple[str, str, bool]]:
 
     out: list[tuple[str, str, bool]] = []
     for text, pid, tb in cands:
+        if only and pid != only:
+            continue
         out.append((text + nai.ENHANCE_PROMPT_ADD, pid, tb))
         out.append((text, pid, tb))
     out.sort(key=lambda x: len(x[0]), reverse=True)
@@ -374,28 +382,59 @@ def _preset_candidates(model: str) -> list[tuple[str, str]]:
     return out
 
 
-def _strip_named_uc(neg: str, name: str, model: str = "") -> str:
-    """**이름을 알고** 떼어낸다 — 짐작하지 않는다 (`sent` 가 있을 때).
+def _remakeable(cand: str, prompt: str | None) -> bool:
+    """그 후보를 `nai.resolve_uc` 가 다시 만들 수 있나.
+
+    ★★`nsfw, ` 는 베이스 프롬프트에 nsfw 가 **없을 때만** 붙는다 (공홈 `J()` 와 같다).
+      그러니 프롬프트에 nsfw 가 있는데 `nsfw, ` + 본문으로 시작하면 프리셋이 만든 것이
+      아니다 — 프리셋으로 읽으면 다시 그릴 때 그 `nsfw, ` 가 빠진다.
+    ★모델은 보지 않는다. 밖에서 가져온 NAI 그림에는 모델 id 가 없어서다."""
+    if prompt is None or not cand.startswith("nsfw, "):
+        return True
+    return "nsfw" not in prompt.lower()
+
+
+def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = None) -> str:
+    """**이름을 알고** 떼어낸다 — 짐작하지 않는다 (`sent` · `tag_hint_uc_preset` 이 있을 때).
 
     ★못 찾으면 그대로 둔다. 억지로 떼면 사용자가 적은 네거티브가 잘려 나간다 —
-      프리셋 본문을 손대 놓았거나, 프리셋이 맨 앞이 아닐 수 있다."""
+      프리셋 본문을 손대 놓았거나, 프리셋이 맨 앞이 아닐 수 있다.
+    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
     neg = neg or ""
     for cand in sorted(
         (c for n, c in _preset_candidates(model) if n == name), key=len, reverse=True
     ):
-        if neg.startswith(cand):
+        if neg.startswith(cand) and _remakeable(cand, prompt):
             return neg[len(cand):].lstrip(", ").lstrip()
     return neg
 
 
-def _strip_uc_preset(neg: str, model: str = ""):
-    """네거티브 앞에서 프리셋 태그를 감지·제거. 매칭되면 (이름, 나머지), 아니면 None."""
+def _strip_uc_preset(neg: str, model: str = "", prompt: str | None = None):
+    """네거티브 앞에서 프리셋 태그를 감지·제거. 매칭되면 (이름, 나머지), 아니면 None.
+
+    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
     neg = neg or ""
     for name, cand in _preset_candidates(model):
-        if neg.startswith(cand):
+        if neg.startswith(cand) and _remakeable(cand, prompt):
             rest = neg[len(cand) :]
             return name, rest.lstrip(", ").lstrip()
     return None
+
+
+def _hint(v: object, allowed: tuple[str, ...]) -> str | None:
+    """그림에 남은 `tag_hint_*` 번호 → 카테고리 (`nai.TAG_HINT_ID` 의 역).
+
+    ★`allowed` 밖의 번호(공홈 표의 6~8 처럼 우리 표에 없는 것)나 숫자가 아닌 값은 None 이다 —
+      그때는 힌트가 없는 그림처럼 읽는다. ★`True` 도 int 라서 `type` 으로 가른다."""
+    if type(v) is not int:
+        return None
+    cat = next((c for c, n in nai.TAG_HINT_ID.items() if n == v), None)
+    return cat if cat in allowed else None
+
+
+def _uc_name(cat: str) -> str:
+    """UC 프리셋 카테고리 → 표시이름 (모델마다 이름은 같다)."""
+    return next(name for plist in nai.UC_PRESETS.values() for c, name, _t in plist if c == cat)
 
 
 def _detect_uc_preset_from_diff(full_uc: str, base_neg: str, model: str = ""):
@@ -535,7 +574,8 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         · 프리셋을 안 썼는데 사용자 UC 가 마침 Heavy 본문으로 시작하면 **Heavy 로 읽혔다**
         · 프리셋 본문을 손대 놓았으면 못 찾아 **언제나 None** 이었다
 
-      기록이 있으면 짐작하지 않는다. 짐작은 밖에서 가져온 그림에만 남는다."""
+      기록이 있으면 짐작하지 않는다. 밖에서 가져온 그림은 NAI 가 남긴 `tag_hint_qt` ·
+      `tag_hint_uc_preset` 을 먼저 보고, 그것도 없을 때만 짐작한다."""
     if not meta:
         return None
     # ComfyUI 는 규격이 통째로 달라 따로 푼다
@@ -610,6 +650,8 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
 
     if prompt:
         prompt = naitext.strip(prompt, _text_chars, _use_coords)
+    # ★uc 의 `nsfw, ` 규칙이 보는 프롬프트 — 퀄리티 접미사가 붙은 그대로다 (`nai.resolve_uc`)
+    uc_prompt = prompt
 
     # ★★**기록이 있으면 짐작하지 않는다** (사용자 지적 2026-08-21: 다른 프리셋으로 뽑았는데
     #   같은 것이 불러와진다). NAI 가 `ucPreset`·`qualityToggle` 을 null 로 비워 돌려주기
@@ -636,6 +678,19 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         # 순수 NAI: 프롬프트 끝의 퀄리티 태그 제거 (안 지우면 Apply 때마다 중복 누적)
         #   ★기록이 있으면 위에서 이미 뗐다 — 여기서 또 짐작하지 않는다
         removed = sent_q is not None
+        # ★★기록이 없으면 그림에 남은 `tag_hint_qt` 를 믿는다 — NAI 가 보낸 값을 그대로 적어 둔다.
+        #   그 프리셋의 접미사만 떼고, 못 떼면 none 이다 (붙지 않은 것을 켜 두면 두 번 붙는다).
+        q_hint = None if removed else _hint(meta.get("tag_hint_qt"), ("none", "standard", "light"))
+        if q_hint is not None:
+            removed = True
+            quality_preset = "none"
+            for pat, pid, was_bg in _quality_patterns(nai_model, q_hint):
+                if prompt.endswith(pat):
+                    prompt = prompt[: -len(pat)]
+                    quality_preset = pid
+                    transparent_bg = was_bg
+                    break
+            quality_tags = quality_preset != "none"
         for pat, pid, was_bg in quality_pats:
             if removed:
                 break
@@ -660,8 +715,20 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         if not removed:
             quality_tags = False
         # ★기록이 있으면 위에서 이름을 알고 뗐다 — 짐작은 기록이 없을 때만
-        if sent_uc is None:
-            res = _strip_uc_preset(negative, nai_model)
+        uc_hint = None if sent_uc is not None else _hint(
+            meta.get("tag_hint_uc_preset"), ("none", "heavy", "light", "human", "furry")
+        )
+        if uc_hint is not None:
+            # ★★기록이 없으면 그림에 남은 `tag_hint_uc_preset` 을 믿는다. 0 이면 프리셋을 안 쓴
+            #   것이라, 사용자 UC 가 마침 프리셋 본문으로 시작해도 떼지 않는다 (2026-08-21 지적의
+            #   그 경우). 이름을 알고 그 본문만 떼고, 못 떼면 None 이다.
+            uc_preset = "None"
+            if uc_hint != "none":
+                rest = _strip_named_uc(negative, _uc_name(uc_hint), nai_model, uc_prompt)
+                if rest != negative:
+                    uc_preset, negative = _uc_name(uc_hint), rest
+        elif sent_uc is None:
+            res = _strip_uc_preset(negative, nai_model, uc_prompt)
             if res:
                 uc_preset, negative = res
             else:
@@ -676,7 +743,7 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         elif base_neg is not None:
             uc_preset = _detect_uc_preset_from_diff(meta.get("uc") or "", base_neg or "", nai_model) or "None"
         else:
-            res = _strip_uc_preset(negative, nai_model)
+            res = _strip_uc_preset(negative, nai_model, uc_prompt)
             if res:
                 uc_preset, negative = res
             else:
