@@ -2353,3 +2353,6 @@ function queueSave(get: () => S) {
 }
 
 export const scheduleSave = () => queueSave(useWs.getState as () => S);
+/** 밀린 저장을 지금 쓴다 — 생성을 큐에 넣기 직전에 부른다. 서버는 그림이 앉을 자리를 **파일의 설정**으로 확인하므로
+ *  (`server._place_error`), 방금 만든 탭·씬 그룹·씬이 아직 안 써졌으면 「그런 자리가 없다」로 거절된다 */
+export const flushWorkspaceSave = () => flushSave(useWs.getState as () => S);

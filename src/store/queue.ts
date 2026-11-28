@@ -13,7 +13,7 @@ import { naiErrorText } from "../lib/naiError";
 import type { Block } from "../lib/blocks";
 import { useSceneFocus } from "./sceneFocus";
 import { usePreviews } from "./previews";
-import { allCells, useWs } from "./workspace";
+import { allCells, flushWorkspaceSave, useWs } from "./workspace";
 import { useUi } from "./ui";
 import { toast } from "./toast";
 import { t } from "../i18n";
@@ -333,6 +333,9 @@ export const useQueue = create<S>((set, get) => ({
     }
     let job = "";
     try {
+      /* ★밀린 워크스페이스 저장을 먼저 쓴다 — 서버가 그림이 앉을 자리를 파일의 설정으로 확인한다 (`server._place_error`).
+         방금 만든 탭·씬 그룹·씬으로 바로 생성해도 거절되지 않게. 저장이 실패해도 넣는 것은 막지 않는다 (판정은 서버가 한다) */
+      await flushWorkspaceSave().catch(() => {});
       const r = await api<{ job_id?: string }>("/api/generate/queue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -2562,8 +2562,72 @@ async def _stop_queue():
             await t
 
 
+def _place_error(base: GenBody, items: list[dict]) -> str | None:
+    """그림이 앉을 자리(워크스페이스 · 탭 · 씬 그룹 · 씬)가 그 워크스페이스에 **있나**. 없으면 그 까닭을 돌려준다.
+
+    ★★없는 자리로 생성하면 폴더와 기록은 생기는데 **앱 어디에도 안 보인다** (사용자 제보 2026-11-29: 바깥 스크립트가
+      이 창구를 직접 불러 없는 탭 이름을 줬더니 `output/<그 탭>/` 이 생겼고, 사용자는 그 존재를 알 수 없었다).
+      Anlas 를 쓴 그림이 사용자 모르게 쌓이므로 받지 않는다. 자리는 앱이 만든다 (화면의 + · 조수의 create_tab ·
+      create_scene_group · create_scene). 데스크 지침 「정확성 규칙」(못 찾으면 오류)과 같은 규칙이다.
+    ★설정은 파일에서 읽는다. 화면은 넣기 직전에 밀린 저장을 흘려보낸다 (`store/queue` 의 `enqueue`) — 방금 만든 탭도 보인다.
+    ★만화 캔버스(`comic_…`)는 씬 그룹이 아니라 캔버스가 보여 주는 자리라 건너뛴다 (`editor/cutGen`).
+    ★설정을 못 읽거나 옛 구조(씬 그룹 목록이 없음)면 건너뛴다 — 비교할 것이 없는데 막으면 생성이 통째로 죽는다."""
+    try:
+        spec = store.load(base.workspace)
+    except Exception:
+        return None
+    if spec is None:
+        return f"그런 워크스페이스가 없습니다: {base.workspace}"
+    groups = spec.get("sceneGroups")
+    if not isinstance(groups, list):
+        return None
+    tabs = [t for t in (spec.get("tabs") or []) if isinstance(t, dict)]
+    tab_names = [str(t.get("name") or "") for t in tabs]
+    tab_of = {t.get("id"): str(t.get("name") or "") for t in tabs}
+    how = "탭 · 씬 그룹 · 씬은 앱에서 먼저 만든다 (조수는 create_tab · create_scene_group · create_scene)."
+    seen: set[tuple] = set()
+    for unit in (items or [{}]):
+        tab = unit.get("tab", base.tab)
+        sg_id = unit.get("scene_group_id", base.scene_group_id)
+        sg_name = unit.get("scene_group", base.scene_group)
+        cell_id = unit.get("cell_id", base.cell_id)
+        key = (tab, sg_id, sg_name, cell_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if sg_id and str(sg_id).startswith("comic_"):
+            continue
+        if tab and tabs and tab not in tab_names:
+            return f"그런 탭이 없습니다: {tab} (이 워크스페이스의 탭: {', '.join(tab_names)}). 앱에 안 보이는 자리라 받지 않습니다. {how}"
+        g = None
+        if sg_id:
+            g = next((x for x in groups if isinstance(x, dict) and x.get("id") == sg_id), None)
+            if g is None:
+                return f"그런 씬 그룹이 없습니다: {sg_id}. 앱에 안 보이는 자리라 받지 않습니다. {how}"
+        elif sg_name:
+            g = next((x for x in groups if isinstance(x, dict) and x.get("name") == sg_name
+                      and (not tab or not tabs or tab_of.get(x.get("tabId") or spec.get("activeTab")) == tab)), None)
+            if g is None:
+                return f"그런 씬 그룹이 없습니다: {sg_name}. 앱에 안 보이는 자리라 받지 않습니다. {how}"
+        if g is None:
+            continue
+        own = tab_of.get(g.get("tabId") or spec.get("activeTab"))
+        if tab and tabs and own is not None and own != tab:
+            return f"씬 그룹 「{g.get('name')}」 은 탭 「{own}」 에 있습니다 (받은 탭: {tab})."
+        if cell_id:
+            cells = {c.get("id") for k in (g.get("cards") or []) if isinstance(k, dict)
+                     for c in (k.get("cells") or []) if isinstance(c, dict)}
+            if cell_id not in cells:
+                return f"씬 그룹 「{g.get('name')}」 에 그런 씬이 없습니다: {cell_id}. 앱에 안 보이는 자리라 받지 않습니다. {how}"
+    return None
+
+
 @app.post("/api/generate/queue")
 async def generate_queue(body: QueueBody):
+    # ★자리가 없으면 받지 않는다 — 넣고 나서 실패하면 그 전에 대기 칸이 서고, 바깥 스크립트는 까닭을 못 받는다 (`_place_error`)
+    why = await asyncio.to_thread(_place_error, body.base, body.items)
+    if why:
+        raise HTTPException(400, why)
     n = max(1, len(body.items or [{}])) * max(1, body.count)
     # ★★차선은 **넣는 순간의 계정**으로 정해진다 (사용자 결정 2026-09-02, 1안). 없거나 지워진 계정은
     #   첫 계정이다. 이 뒤로 워크스페이스의 계정을 바꿔도 이 잡은 이 차선에 남는다.
