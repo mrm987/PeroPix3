@@ -2925,7 +2925,7 @@ def _model_from_record(ws: str, file: str) -> str:
       만 있고 `model` 키가 없다 — `model_name` 도 Full/Curated 를 못 가른다.
       그래서 「설정 불러오기」가 모델만 못 되살리고 있었다 (2026-08-21 사용자 지적).
     ★우리는 보낸 페이로드를 통째로 기록해 두므로 **우리 워크스페이스 그림은** 되살릴 수 있다.
-      밖에서 가져온 그림은 기록이 없어 여전히 빈 값이다 — 그때는 화면 값이 유지된다.
+      밖에서 가져온 그림은 `Source` 끝의 모델 해시로 정한다 (공홈과 같다, `nai.model_from_source`).
     ★인페인트 결과는 `model` 이 인페인팅 id 라 원본으로 되돌려 준다 (`nai.base_model`)."""
     # ★무거운 것은 `records.db` 에 있다 (`recordsdb` 머리 주석)
     m = (store.heavy_of(ws, file).get("resolved") or {}).get("model")
@@ -3371,7 +3371,8 @@ async def tools_meta(body: ToolItem):
 async def tools_meta_upload(file: UploadFile = File(...)):
     """경로를 모르는 곳(브라우저)에서 떨군 그림 — 바이트를 그대로 받는다."""
     data = await file.read()
-    return {"meta": meta.normalize(meta.read_raw(data)) or {}}
+    env: dict = {}
+    return {"meta": meta.normalize(meta.read_raw(data, into=env), None, env.get("Source", "")) or {}}
 
 
 # ── 검열 ──────────────────────────────────────────────────────

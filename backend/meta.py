@@ -56,7 +56,7 @@ def _stealth_sig(bits) -> str:
     return sig if sig in ("stealth_pnginfo", "stealth_pngcomp") else ""
 
 
-def _decode_stealth_pnginfo(img: Image.Image) -> dict | None:
+def _decode_stealth_pnginfo(img: Image.Image, into: dict | None = None) -> dict | None:
     """NAI stealth pnginfo(알파 채널 LSB 스테가노그래피) 디코드.
 
     다른 유저가 공유한 파일은 업로드·재저장에서 PNG tEXt(Comment)가 제거되지만,
@@ -85,12 +85,12 @@ def _decode_stealth_pnginfo(img: Image.Image) -> dict | None:
         payload = np.packbits(bits[off : off + param_len]).tobytes()
         raw = gzip.decompress(payload).decode("utf-8") if compressed else payload.decode("utf-8")
         outer = json.loads(raw)  # ★바깥 봉투다 — `_unwrap_envelope` 가 여는 것과 같은 모양
-        return _unwrap_envelope(outer) or None
+        return _unwrap_envelope(outer, into) or None
     except Exception:
         return None
 
 
-def _unwrap_envelope(d):
+def _unwrap_envelope(d, into: dict | None = None):
     """NAI 의 **바깥 봉투**를 열어 안의 메타데이터를 꺼낸다. 봉투가 아니면 그대로 돌려준다.
 
     ★★공홈이 파일에 넣는 것은 **두 겹**이다 (번들 `chunks/9360` 의 `function l` 과
@@ -108,6 +108,9 @@ def _unwrap_envelope(d):
       봉투를 안 열고 그대로 내부 메타데이터로 삼으니 `prompt` 가 없어 「없음」이 됐다."""
     if not isinstance(d, dict):
         return d
+    # ★봉투의 `Source` 는 안쪽에 없다 — 부르는 쪽이 원하면 따로 건네준다 (`read_raw` 의 `into`)
+    if into is not None and isinstance(d.get("Source"), str):
+        into["Source"] = d["Source"]
     c = d.get("Comment")
     if isinstance(c, str) and c.strip().startswith("{"):
         try:
@@ -120,11 +123,13 @@ def _unwrap_envelope(d):
     return d
 
 
-def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
+def read_raw(image_bytes: bytes, stealth: bool = True, into: dict | None = None) -> dict:
     """이미지에서 **원본 형식 그대로** 메타데이터를 읽는다. 없으면 빈 dict.
 
     ★**단계 순서가 규칙이다** (backend.py:629-784 이식). 바꾸면 이전 세대 파일 복원이
-      조용히 틀린다. Pillow 버전에 따라 UserComment 가 str/bytes 로 갈리는 대응도 실측 산물."""
+      조용히 틀린다. Pillow 버전에 따라 UserComment 가 str/bytes 로 갈리는 대응도 실측 산물.
+    ★`into` 를 주면 NAI 가 남긴 `Source` 를 거기 담는다 (PNG 는 tEXt 청크, 그 밖은 바깥 봉투).
+      ★★돌려주는 dict 에 섞지 않는다 — 이 dict 는 그대로 다시 써 넣는 곳이 있다 (`write`)."""
     meta: dict = {}
     try:
         img = Image.open(io.BytesIO(image_bytes))
@@ -136,7 +141,10 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
                 c = info["Comment"]
                 if isinstance(c, bytes):
                     c = c.decode("utf-8")
-                return json.loads(c)
+                got = json.loads(c)
+                if into is not None and isinstance(info.get("Source"), str):
+                    into["Source"] = info["Source"]
+                return got
             except Exception:
                 pass
 
@@ -205,7 +213,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
                             except Exception:
                                 pass
                     if uc:
-                        return _unwrap_envelope(json.loads(uc))
+                        return _unwrap_envelope(json.loads(uc), into)
         except Exception:
             pass
 
@@ -215,7 +223,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
             if raw:
                 d = piexif.load(raw)
                 if "Exif" in d and piexif.ExifIFD.UserComment in d["Exif"]:
-                    return _unwrap_envelope(json.loads(piexif.helper.UserComment.load(d["Exif"][piexif.ExifIFD.UserComment])))
+                    return _unwrap_envelope(json.loads(piexif.helper.UserComment.load(d["Exif"][piexif.ExifIFD.UserComment])), into)
         except Exception:
             pass
 
@@ -223,7 +231,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
         try:
             d = piexif.load(image_bytes)
             if "Exif" in d and piexif.ExifIFD.UserComment in d["Exif"]:
-                return _unwrap_envelope(json.loads(piexif.helper.UserComment.load(d["Exif"][piexif.ExifIFD.UserComment])))
+                return _unwrap_envelope(json.loads(piexif.helper.UserComment.load(d["Exif"][piexif.ExifIFD.UserComment])), into)
         except Exception:
             pass
 
@@ -236,7 +244,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
         # ★칸 이름을 짐작해 하나 더 넣는 대신 **전부 훑고 내용으로 가린다** — 우리 형식으로
         #   읽히는 것만 받아들이므로, 엉뚱한 글이 메타데이터로 둔갑하지 않는다.
         try:
-            found = _json_in_exif(img)
+            found = _json_in_exif(img, into)
             if found:
                 return found
         except Exception:
@@ -246,7 +254,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
         # ★`stealth=False` 면 건너뛴다 — 픽셀 전부를 훑는 폴백이라 수천 장을 인덱싱할 때는
         #   못 쓴다 (`tagindex.py`). 한 장씩 볼 때는 전처럼 끝까지 간다.
         if stealth:
-            hidden = _decode_stealth_pnginfo(img)
+            hidden = _decode_stealth_pnginfo(img, into)
             if hidden:
                 return hidden
     except Exception:
@@ -258,7 +266,7 @@ def read_raw(image_bytes: bytes, stealth: bool = True) -> dict:
 _META_HINTS = ("prompt", "uc", "peropix", "steps", "sampler", "seed", "Comment")
 
 
-def _json_in_exif(img: Image.Image) -> dict | None:
+def _json_in_exif(img: Image.Image, into: dict | None = None) -> dict | None:
     """EXIF 의 **모든 문자열 칸**에서 우리 형식의 JSON 을 찾는다 (`read_raw` 6-1 의 ★주).
 
     ★칸을 짐작하지 않는다 — 훑고 **내용으로** 가린다. 우리 형식으로 읽히는 것만 받는다.
@@ -307,7 +315,7 @@ def _json_in_exif(img: Image.Image) -> dict | None:
         except Exception:
             continue
         if isinstance(d, dict) and any(k in d for k in _META_HINTS):
-            return _unwrap_envelope(d)
+            return _unwrap_envelope(d, into)
     return None
 
 
@@ -360,17 +368,20 @@ def _quality_patterns(model: str, only: str | None = None) -> list[tuple[str, st
     return out
 
 
-def _preset_candidates(model: str) -> list[tuple[str, str]]:
+def _preset_candidates(model: str, strict: bool = False) -> list[tuple[str, str]]:
     """각 프리셋의 정상형 + NSFW 변형.
 
     ★NAI 는 프롬프트에 NSFW 가 있으면 프리셋 맨 앞의 `nsfw, ` 를 빼고 넣는다 (공홈 캡처로 확인).
       그래서 `nai.UC_PRESETS` 의 본문(nsfw 없음)에 변형을 하나 더 만들어 둘 다 본다.
     ★그 모델의 표를 먼저 보되 **다른 모델 표도 뒤에 붙인다** — 모델 id 가 없는 그림이 있다.
+    ★`strict` 면 **그 모델의 표만** 본다 — 공홈은 그림의 `Source` 로 정한 모델의 표만 대 본다.
+      다른 모델의 본문을 떼면 다시 그릴 때 그 모델의 본문이 대신 붙는다.
     ★길이 내림차순 — 안 하면 짧은 Heavy 가 먼저 걸려 긴 Human Focus 를 놓친다."""
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
     lists = [nai.uc_presets(model)] if model else []
-    lists += list(nai.UC_PRESETS.values())
+    if not (strict and model):
+        lists += list(nai.UC_PRESETS.values())
     for plist in lists:
         for _cat, name, text in plist:
             if not text or text in seen:
@@ -394,7 +405,8 @@ def _remakeable(cand: str, prompt: str | None) -> bool:
     return "nsfw" not in prompt.lower()
 
 
-def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = None) -> str:
+def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = None,
+                    strict: bool = False) -> str:
     """**이름을 알고** 떼어낸다 — 짐작하지 않는다 (`sent` · `tag_hint_uc_preset` 이 있을 때).
 
     ★못 찾으면 그대로 둔다. 억지로 떼면 사용자가 적은 네거티브가 잘려 나간다 —
@@ -402,19 +414,19 @@ def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = N
     ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
     neg = neg or ""
     for cand in sorted(
-        (c for n, c in _preset_candidates(model) if n == name), key=len, reverse=True
+        (c for n, c in _preset_candidates(model, strict) if n == name), key=len, reverse=True
     ):
         if neg.startswith(cand) and _remakeable(cand, prompt):
             return neg[len(cand):].lstrip(", ").lstrip()
     return neg
 
 
-def _strip_uc_preset(neg: str, model: str = "", prompt: str | None = None):
+def _strip_uc_preset(neg: str, model: str = "", prompt: str | None = None, strict: bool = False):
     """네거티브 앞에서 프리셋 태그를 감지·제거. 매칭되면 (이름, 나머지), 아니면 None.
 
     ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
     neg = neg or ""
-    for name, cand in _preset_candidates(model):
+    for name, cand in _preset_candidates(model, strict):
         if neg.startswith(cand) and _remakeable(cand, prompt):
             rest = neg[len(cand) :]
             return name, rest.lstrip(", ").lstrip()
@@ -435,6 +447,21 @@ def _hint(v: object, allowed: tuple[str, ...]) -> str | None:
 def _uc_name(cat: str) -> str:
     """UC 프리셋 카테고리 → 표시이름 (모델마다 이름은 같다)."""
     return next(name for plist in nai.UC_PRESETS.values() for c, name, _t in plist if c == cat)
+
+
+def _strip_quality(prompt: str, pats: list[tuple[str, str, bool]]):
+    """퀄리티 접미사를 **붙는 자리에서** 뗀다. 걸리면 `(나머지, 프리셋 id, 투명배경인가)`, 아니면 None.
+
+    ★붙는 자리는 `nai.append_prompt` 가 정한다 — `|` 의 **첫 조각**, 손으로 적은 `text:` 절이
+      있으면 **그 앞**이다 (공홈 가져오기도 첫 조각에서 `text:` 절을 비켜 뗀다).
+      맨 끝만 보면 `|` 나 `text:` 가 든 프롬프트에서 못 떼어, 다시 그리면 두 번 붙는다."""
+    head, sep, tail = prompt.partition("|")
+    m = nai.TEXT_CLAUSE_RE.search(head)
+    body, clause = (head[: m.start()], head[m.start():]) if m else (head, "")
+    for pat, pid, was_bg in pats:
+        if body.endswith(pat):
+            return body[: -len(pat)] + clause + sep + tail, pid, was_bg
+    return None
 
 
 def _detect_uc_preset_from_diff(full_uc: str, base_neg: str, model: str = ""):
@@ -563,8 +590,11 @@ def kind_of(raw: dict | None, info: dict | None = None) -> str:
     return "custom" if info else ""
 
 
-def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
+def normalize(meta: dict | None, sent: dict | None = None, source: str = "") -> dict | None:
     """NAI 원본 + PeroPix 확장 → 내부 형식. `read_raw` 의 결과를 넣는다.
+
+    ★`source` 는 NAI 가 그림에 남긴 `Source` 다 (`read_raw` 의 `into`). 모델 해시가 붙어 있어
+      모델 id 가 없는 NAI 그림의 모델을 여기서 정한다 (`nai.model_from_source`).
 
     ★★`sent` 는 **그때 실제로 보낸 값**이다 (`records.jsonl` 의 `resolved`).
       NAI 는 응답 PNG 에 `ucPreset`·`qualityToggle` 을 **`null` 로 비워** 돌려주므로,
@@ -624,6 +654,11 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
             nai_model = v
             break
     quality_pats = _quality_patterns(nai_model)
+    # ★★NAI 그림에는 모델 id 가 없다. 공홈은 `Source` 의 모델 해시로 정한다. 그 모델의 표로
+    #   퀄리티 접미사와 UC 프리셋을 뗀다 (공홈과 같다). 기록(sent)이 있는 그림은 아래에서
+    #   모델을 안 보고 뗀다 — V5 Curated 인페인트는 그림에 V4.5 Curated 가 남는데 접미사는 V5 것이다.
+    src_model = nai.model_from_source(source) if is_pure_nai and not nai_model else ""
+    table_model = nai_model or src_model
     # ★★따옴표 → `teXt:` 자동 조립을 **먼저** 되돌린다 (`naitext.strip`).
     #   붙는 자리가 맨 끝이라, 안 떼면 퀄리티 접미사가 그 뒤에 있는 셈이 되어 안 걸린다.
     #   ★다시 만들어 보고 **같을 때만** 뗀다 — 손으로 적은 `teXt:` 는 안 건드린다.
@@ -673,40 +708,35 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         #     `quality_pats` 는 전부 standard 로 달려 있고, 그래서 V5 light 를 못 떼 두 번 붙었다.
         #   ★기록의 모델로 표를 고르면 안 된다 — V5 Curated 인페인트는 V4.5 Curated 인페인트로
         #     기록되는데(`nai.INPAINT_MODEL`), 접미사는 V5 Curated 것이 붙어 있다.
-        for pat, _pid, was_bg in _quality_patterns(nai_model, quality_preset):
-            if was_bg == transparent_bg and prompt.endswith(pat):
-                prompt = prompt[: -len(pat)]
-                break
+        got = _strip_quality(
+            prompt, [p for p in _quality_patterns("", quality_preset) if p[2] == transparent_bg]
+        )
+        if got:
+            prompt = got[0]
 
     if is_pure_nai:
         # 순수 NAI: 프롬프트 끝의 퀄리티 태그 제거 (안 지우면 Apply 때마다 중복 누적)
         #   ★기록이 있으면 위에서 이미 뗐다 — 여기서 또 짐작하지 않는다
         removed = sent_q is not None
-        # ★★기록이 없으면 그림에 남은 `tag_hint_qt` 를 믿는다 — NAI 가 보낸 값을 그대로 적어 둔다.
-        #   그 프리셋의 접미사만 떼고, 못 떼면 none 이다 (붙지 않은 것을 켜 두면 두 번 붙는다).
-        q_hint = None if removed else _hint(meta.get("tag_hint_qt"), ("none", "standard", "light"))
-        if q_hint is not None:
-            removed = True
-            quality_preset = "none"
-            for pat, pid, was_bg in _quality_patterns(nai_model, q_hint):
-                if prompt.endswith(pat):
-                    prompt = prompt[: -len(pat)]
-                    quality_preset = pid
-                    transparent_bg = was_bg
-                    break
+        if not removed:
+            # ★★공홈 가져오기와 같은 차례다 (번들 2026-11-25 `3phjyktz5p57y.js` 의 가져오기 함수):
+            #   · 투명 배경이 붙은 후보는 `tag_hint_transparent_background` 가 참일 때만 본다
+            #   · `tag_hint_qt` 의 프리셋을 먼저 대 보고, 못 찾으면 그 모델의 다른 프리셋으로 짐작한다
+            #   · 힌트가 none 이면 짐작하지 않는다 — 사용자 글이 접미사처럼 생겨도 안 뗀다
+            #   · 못 떼면 none · 투명 배경 꺼짐 — 붙지 않은 것을 켜 두면 다시 그릴 때 붙는다
+            #   ★★퀄리티 프리셋과 투명 배경을 **따로** 되살린다 — 붙는 자리가 같을 뿐
+            #     서로 다른 스위치다 (`_quality_patterns` 주석)
+            bg_hint = meta.get("tag_hint_transparent_background") is True
+            q_hint = _hint(meta.get("tag_hint_qt"), ("none", "standard", "light"))
+            cands = _quality_patterns(table_model, q_hint) if q_hint else []
+            if q_hint != "none":
+                cands += _quality_patterns(table_model)
+            got = _strip_quality(prompt, [p for p in cands if bg_hint or not p[2]])
+            transparent_bg = False
+            if got:
+                prompt, quality_preset, transparent_bg = got
             quality_tags = quality_preset != "none"
-        for pat, pid, was_bg in quality_pats:
-            if removed:
-                break
-            if prompt.endswith(pat):
-                prompt = prompt[: -len(pat)]
-                # ★★퀄리티 프리셋과 투명 배경을 **따로** 되살린다 — 붙는 자리가 같을 뿐
-                #   서로 다른 스위치다 (`_quality_patterns` 주석)
-                quality_preset = pid
-                quality_tags = pid != "none"
-                transparent_bg = was_bg
-                removed = True
-                break
+            removed = got is not None or q_hint is not None
         # ★V2 는 접미사가 아니라 **앞에** 붙는다 (`nai.QUALITY_PREFIX`)
         if not removed:
             for pre in nai.QUALITY_PREFIX.values():
@@ -719,24 +749,28 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         if not removed:
             quality_tags = False
         # ★기록이 있으면 위에서 이름을 알고 뗐다 — 짐작은 기록이 없을 때만
-        uc_hint = None if sent_uc is not None else _hint(
-            meta.get("tag_hint_uc_preset"), ("none", "heavy", "light", "human", "furry")
-        )
-        if uc_hint is not None:
-            # ★★기록이 없으면 그림에 남은 `tag_hint_uc_preset` 을 믿는다. 0 이면 프리셋을 안 쓴
-            #   것이라, 사용자 UC 가 마침 프리셋 본문으로 시작해도 떼지 않는다 (2026-08-21 지적의
-            #   그 경우). 이름을 알고 그 본문만 떼고, 못 떼면 None 이다.
+        if sent_uc is None:
+            # ★★공홈 가져오기와 같은 차례다 (같은 함수):
+            #   · `tag_hint_uc_preset` 이 none 이면 None — 사용자 UC 가 마침 프리셋 본문으로
+            #     시작해도 안 뗀다 (2026-08-21 지적의 그 경우)
+            #   · 그 밖의 번호면 그 프리셋 본문을 먼저 대 보고, 못 찾으면 다른 프리셋으로 짐작한다
+            #   · `Source` 로 모델을 알면 그 모델의 표만 본다
+            #   ★★공홈과 다른 곳이 하나다 (사용자 결정 2026-11-29): 프롬프트에 nsfw 가 있는데
+            #     `nsfw, ` + 본문으로 시작하면 프리셋으로 안 본다 (`_remakeable`). 공홈은 그것을
+            #     프리셋으로 읽어서, 다시 그리면 `nsfw, ` 가 빠진다.
+            strict = bool(src_model)
+            uc_hint = _hint(meta.get("tag_hint_uc_preset"), ("none", "heavy", "light", "human", "furry"))
             uc_preset = "None"
             if uc_hint != "none":
-                rest = _strip_named_uc(negative, _uc_name(uc_hint), nai_model, uc_prompt)
+                rest = negative
+                if uc_hint is not None:
+                    rest = _strip_named_uc(negative, _uc_name(uc_hint), table_model, uc_prompt, strict)
                 if rest != negative:
                     uc_preset, negative = _uc_name(uc_hint), rest
-        elif sent_uc is None:
-            res = _strip_uc_preset(negative, nai_model, uc_prompt)
-            if res:
-                uc_preset, negative = res
-            else:
-                uc_preset = "None"
+                else:
+                    res = _strip_uc_preset(negative, table_model, uc_prompt, strict)
+                    if res:
+                        uc_preset, negative = res
     else:
         # PeroPix 이미지
         base_neg = ppx.get("base_negative_prompt")
@@ -808,7 +842,9 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         "cfg": meta.get("scale"),
         "sampler": meta.get("sampler"),
         "scheduler": meta.get("noise_schedule") or "karras",
-        "nai_model": nai_model,
+        # ★`Source` 로 정한 모델은 **우리 앱이 만드는 모델**일 때만 돌려준다 — V3 같은 것을
+        #   돌려주면 「설정 불러오기」가 화면의 모델 칸을 없는 값으로 바꾼다.
+        "nai_model": nai_model or (src_model if src_model in nai.MODEL_CAPS else ""),
         "smea": "SMEA+DYN" if meta.get("sm_dyn") else ("SMEA" if meta.get("sm") else "none"),
         "uc_preset": uc_preset,
         "quality_tags": bool(quality_tags),
@@ -854,7 +890,8 @@ def read(path: Path, sent: dict | None = None) -> dict | None:
     except Exception:
         return None
 
-    out = normalize(read_raw(data), sent) or {}
+    env: dict = {}
+    out = normalize(read_raw(data, into=env), sent, env.get("Source", "")) or {}
     out.setdefault("width", size[0])
     out.setdefault("height", size[1])
     if out.get("width") is None:

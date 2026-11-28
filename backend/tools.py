@@ -352,8 +352,9 @@ def read_meta(root: Path, it: Item) -> dict:
       드롭 가져오기가 그것으로 베이스 이미지·바이브를 만든다.
     """
     data, _ = _read(root, it)
-    raw = meta_mod.read_raw(data)
-    out = meta_mod.normalize(raw) or {}
+    env: dict = {}
+    raw = meta_mod.read_raw(data, into=env)
+    out = meta_mod.normalize(raw, None, env.get("Source", "")) or {}
     info: dict = {}
     try:
         with Image.open(io.BytesIO(data)) as im:

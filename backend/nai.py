@@ -372,6 +372,60 @@ def base_model(model: str) -> str:
     return BASE_MODEL.get(model, model)
 
 
+#: NAI 가 그림에 남기는 `Source` → 모델 id (공홈 `tb()`, 번들 2026-11-25 `22-cczt97ry1s.js`).
+#: ★★NAI 그림에는 모델 id 가 없다. 공홈은 그림을 가져올 때 `Source` 뒤에 붙은 **모델 해시**로
+#:   모델을 정한다 (`model_name` 은 Full 과 Curated 를 못 가른다).
+SOURCE_MODEL = {
+    **dict.fromkeys(("NovelAI Diffusion V5 81E2A1BD", "NovelAI Diffusion V5 657484A5",
+                     "NovelAI Diffusion V5 0ADF9AB7"), "nai-diffusion-5-full"),
+    **dict.fromkeys(("NovelAI Diffusion V5 AD5A716B", "NovelAI Diffusion V5 DB276663"),
+                    "nai-diffusion-5-curated"),
+    **dict.fromkeys(("NovelAI Diffusion V5 93F4BD30", "NovelAI Diffusion V5 70AB5786"),
+                    "nai-diffusion-5-full-medium"),
+    **dict.fromkeys(("DiffusionModelMetaName.NAIv4next 4BDE2A90", "NovelAI Diffusion V4.5 4BDE2A90",
+                     "NovelAI Diffusion V4.5 1229B44F", "NovelAI Diffusion V4.5 B9F340FD",
+                     "NovelAI Diffusion V4.5 F3D95188"), "nai-diffusion-4-5-full"),
+    **dict.fromkeys(("DiffusionModelMetaName.NAIv4next C02D4F98", "NovelAI Diffusion V4.5 C02D4F98",
+                     "NovelAI Diffusion V4.5 5AB81C7C", "NovelAI Diffusion V4.5 B5A2A797",
+                     "NovelAI Diffusion V4 5AB81C7C", "NovelAI Diffusion V4 B5A2A797"),
+                    "nai-diffusion-4-5-curated"),
+    **dict.fromkeys(("NovelAI Diffusion V4 37442FCA", "NovelAI Diffusion V4 4F49EC75",
+                     "NovelAI Diffusion V4 CA4B7203", "NovelAI Diffusion V4 79F47848",
+                     "NovelAI Diffusion V4 F6302A9D"), "nai-diffusion-4-full"),
+    **dict.fromkeys(("NovelAI Diffusion V4 7ABFFA2A", "NovelAI Diffusion V4 C1CCBA86",
+                     "NovelAI Diffusion V4 770A9E12"), "nai-diffusion-4-curated-preview"),
+    **dict.fromkeys(("Stable Diffusion 1D44365E", "Stable Diffusion F4D50568"), "safe-diffusion"),
+    **dict.fromkeys(("Stable Diffusion 81274D13", "Stable Diffusion 3B3287AF"), "nai-diffusion"),
+    **dict.fromkeys(("Stable Diffusion 4CC42576", "Stable Diffusion 1D09C008",
+                     "Stable Diffusion 1D09D794", "Stable Diffusion F64BA557"), "nai-diffusion-furry"),
+    **dict.fromkeys(("Stable Diffusion 49BFAF6A", "Stable Diffusion F1022D28"), "nai-diffusion-2"),
+    **dict.fromkeys(("Stable Diffusion XL B0BDF6C1", "Stable Diffusion XL C1E1DE52",
+                     "Stable Diffusion XL 7BCCAA2C", "Stable Diffusion XL 1120E6A9",
+                     "Stable Diffusion XL 8BA2AF87"), "nai-diffusion-3"),
+    **dict.fromkeys(("Stable Diffusion XL 4BE8C60C", "Stable Diffusion XL C8704949",
+                     "Stable Diffusion XL 37C2B166", "Stable Diffusion XL F306816B",
+                     "Stable Diffusion XL 9CC2F394"), "nai-diffusion-furry-3"),
+}
+
+
+def model_from_source(source: str) -> str:
+    """그림의 `Source` → 모델 id. 모르면 빈 문자열 (모델을 모르는 그림으로 읽는다).
+
+    ★표에 없는 해시는 공홈과 같은 갈래로 떨어진다: V5 는 Curated, V4.5 는 Curated,
+      V4 는 Curated Preview. ★그 밖은 공홈이 기본 모델로 두지만 우리는 빈 값이다 —
+      모르는 것을 지어내면 다른 모델의 표로 프리셋을 떼게 된다."""
+    source = source or ""
+    if source in SOURCE_MODEL:
+        return SOURCE_MODEL[source]
+    if "NovelAI Diffusion V5" in source:
+        return "nai-diffusion-5-curated"
+    if "V4.5" in source and ("NovelAI Diffusion V4" in source or "NAIv4next" in source):
+        return "nai-diffusion-4-5-curated"
+    if "NovelAI Diffusion V4" in source or "DiffusionModelMetaName.NAIv4next" in source:
+        return "nai-diffusion-4-curated-preview"
+    return ""
+
+
 def quality_presets(model: str) -> list[tuple[str, str]]:
     """그 모델의 퀄리티 프리셋 목록. 모르는 모델은 V4.5 Full 목록으로 본다."""
     return QUALITY_PRESETS.get(base_model(model), QUALITY_PRESETS["nai-diffusion-4-5-full"])
