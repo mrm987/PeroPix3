@@ -669,8 +669,12 @@ def normalize(meta: dict | None, sent: dict | None = None) -> dict | None:
         quality_tags = quality_preset != "none"
         transparent_bg = bool((sent or {}).get("transparent_bg", transparent_bg))
         # 그 프리셋(+투명 배경)의 접미사만 떼어낸다
-        for pat, pid, was_bg in quality_pats:
-            if pid == quality_preset and was_bg == transparent_bg and prompt.endswith(pat):
+        #   ★★접미사마다 **제 id** 를 단 후보로 찾는다 (`only`). NAI 그림에는 모델 id 가 없어
+        #     `quality_pats` 는 전부 standard 로 달려 있고, 그래서 V5 light 를 못 떼 두 번 붙었다.
+        #   ★기록의 모델로 표를 고르면 안 된다 — V5 Curated 인페인트는 V4.5 Curated 인페인트로
+        #     기록되는데(`nai.INPAINT_MODEL`), 접미사는 V5 Curated 것이 붙어 있다.
+        for pat, _pid, was_bg in _quality_patterns(nai_model, quality_preset):
+            if was_bg == transparent_bg and prompt.endswith(pat):
                 prompt = prompt[: -len(pat)]
                 break
 
