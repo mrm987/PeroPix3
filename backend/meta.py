@@ -755,9 +755,10 @@ def normalize(meta: dict | None, sent: dict | None = None, source: str = "") -> 
             #     시작해도 안 뗀다 (2026-08-21 지적의 그 경우)
             #   · 그 밖의 번호면 그 프리셋 본문을 먼저 대 보고, 못 찾으면 다른 프리셋으로 짐작한다
             #   · `Source` 로 모델을 알면 그 모델의 표만 본다
-            #   ★★공홈과 다른 곳이 하나다 (사용자 결정 2026-11-29): 프롬프트에 nsfw 가 있는데
-            #     `nsfw, ` + 본문으로 시작하면 프리셋으로 안 본다 (`_remakeable`). 공홈은 그것을
-            #     프리셋으로 읽어서, 다시 그리면 `nsfw, ` 가 빠진다.
+            #   ★★공홈과 다른 곳이 둘이다 (사용자 결정 2026-11-29). 둘 다 공홈은 다시 그리면 글이 빠진다:
+            #     · 프롬프트에 nsfw 가 있는데 `nsfw, ` + 본문으로 시작하면 프리셋으로 안 본다
+            #       (`_remakeable`). 공홈은 프리셋으로 읽어서 `nsfw, ` 가 빠진다.
+            #     · UC 가 `lowres` 하나뿐이어도 비우지 않는다. 공홈은 비워서 `lowres` 가 빠진다.
             strict = bool(src_model)
             uc_hint = _hint(meta.get("tag_hint_uc_preset"), ("none", "heavy", "light", "human", "furry"))
             uc_preset = "None"
