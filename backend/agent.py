@@ -215,8 +215,8 @@ MAX_IMAGES = 4
 
 #: ★바깥 에이전트(MCP)에만 보이는 도구 (사용자 지시 2026-11-29). 앱 안 조수는 화면에서 일하므로 이것을 안 쓴다.
 #:  목록(`specs`)에서 빠지고, 앱 안에서 부르면 거절한다 (`call`).
-OUTSIDE_ONLY = {"generate_images"}
-#: `generate_images` 가 그림을 기다리는 한도(초). 중계(`mcp_stdio`)는 30분, 클로드 코드의 stdio MCP 유휴 한계도 30분이라 그 안이다
+OUTSIDE_ONLY = {"generate_images", "get_images"}
+#: `get_images` 가 한 번에 기다리는 한도(초). 중계(`mcp_stdio`)가 요청 하나를 30분까지 기다리므로 그 안이다
 WAIT_IMAGES_S = 1500.0
 
 #: ★★**승인 기준은 하나다 — 앱 액션이든 백엔드 도구든** (사용자 지시 2026-08-25).
@@ -416,7 +416,7 @@ class Tools:
     def __init__(self, cards, store, files_mod, outputs: Path, meta_mod, notify: Callable, app: App,
                  guide=None, log=None, queue=None):
         self.cards = cards
-        # ★생성 큐 (`genqueue.GenerationQueue`). `generate_images` 가 잡이 끝나기를 여기서 기다린다
+        # ★생성 큐 (`genqueue.GenerationQueue`). `get_images` 가 잡의 결과를 여기서 본다
         self.queue = queue
         # ★조수의 **변경 이력** (`agentlog.py`) — 되돌릴 근거. 사람의 `Ctrl+Z` 와 섞지 않는다
         self.log = log
@@ -627,6 +627,12 @@ class Tools:
         dest_s = s("넣을 곳 — base(베이스 프롬프트 뒤) · #1·#2…(그 그림에 실린 n번째 켜진 캐릭터의 프롬프트 뒤) · all(켜진 캐릭터 모두의 뒤)")
         cell_obj = obj({"name": s("포즈 이름"), "blocks": arr("첫 줄의 블록", blk), "dest": dest_s,
                          "lines": arr("첫 줄 뒤의 줄 — 줄마다 넣을 곳과 블록", obj({"dest": dest_s, "blocks": arr("블록", blk)}, ["dest"]))}, ["name"])
+        # generate_images 의 레퍼런스 한 장 (공통 · 씬마다 같은 모양)
+        ref_in = obj({
+            "image": s("그림. base.image 와 같은 꼴"),
+            "mode": s('"character&style"(기본) · "character" · "style". V5 는 "costume" · "character&style_anyoutfit" · "character_mainoutfit" 도'),
+            "strength": n("기본 1"), "fidelity": n("0~1 (기본 1, V5 는 안 받는다)"),
+        }, ["image"])
 
         return [
             (
@@ -771,14 +777,15 @@ class Tools:
             ),
             (
                 "generate_images",
-                "★**보낸 인풋 그대로 그림을 만들고, 다 나올 때까지 기다렸다가 파일을 돌려준다** (바깥 MCP 전용). "
+                "★**보낸 인풋 그대로 그림을 큐에 넣고 바로 `job_id` 를 돌려준다** (바깥 MCP 전용). 기다리지 않으니 "
+                "그동안 다른 일을 하고, 결과(파일)는 get_images 로 받는다. "
                 "앱의 스타일 카드·캐릭터 카드·씬 프롬프트·이미지 입력 칸·슬롯당 장수를 **읽지도 바꾸지도 않는다**. "
-                "부른 후 사용자가 화면에서 무엇을 고쳐도 이 생성은 보낸 그대로 나간다. "
+                "넣은 후 사용자가 화면에서 무엇을 고쳐도 이 생성은 보낸 그대로 나간다. "
                 "그림은 그 워크스페이스의 그 씬에 저장되어 앱에서 보인다 (씬이 없으면 create_scene 으로 먼저 만든다). "
                 "생성 옵션 중 안 준 것은 그 씬 그룹이 속한 탭의 값을 쓴다. 답의 `options` 가 실제로 나간 값이다 "
                 "(퀄리티·UC 프리셋은 NAI 로 보낼 때 프롬프트에 덧붙는다). "
                 "★사용자가 **앱의 프롬프트를 고쳐 달라**고 하면 이것이 아니라 편집 도구와 generate 다. "
-                "Anlas 가 든다. 한 번에 50장까지, 최대 25분 기다린다. 받은 `file` 은 read_image 로 볼 수 있다.",
+                "Anlas 가 든다. 한 번에 50장까지.",
                 obj({
                     "workspace": s("어느 워크스페이스 (이름)"),
                     "sceneGroup": s("어느 씬 그룹. **id** 가 정확하다 (get_workspace 가 준다). 이름이면 그 워크스페이스에 하나뿐이어야 한다"),
@@ -795,6 +802,8 @@ class Tools:
                             "name": s("앱에서 「설정 불러오기」 할 때 보일 캐릭터 카드 이름"),
                         }, ["prompt"])),
                         "seed": n("고정 시드. 주면 이 씬의 count 장이 모두 이 시드다. 비우면 장마다 새로 뽑는다"),
+                        "references": arr("이 씬에만 더할 Precise Reference (캐릭터마다 다른 참조 그림). "
+                                          "모양은 아래 references 와 같고, 그 공통 레퍼런스 뒤에 붙는다", ref_in),
                     }, ["scene", "prompt"])),
                     "count": n("씬마다 몇 장 (기본 1)"),
                     "options": obj({
@@ -813,13 +822,19 @@ class Tools:
                                  obj({"image": s("그림. base.image 와 같은 꼴"),
                                       "strength": n("0~1 (비우면 모델 기본값)"),
                                       "info_extracted": n("0.01~1 (비우면 모델 기본값)")}, ["image"])),
-                    "references": arr("Precise Reference", obj({
-                        "image": s("그림. base.image 와 같은 꼴"),
-                        "mode": s('"character&style"(기본) · "character" · "style". V5 는 "costume" · "character&style_anyoutfit" · "character_mainoutfit" 도'),
-                        "strength": n("기본 1"), "fidelity": n("0~1 (기본 1, V5 는 안 받는다)"),
-                    }, ["image"])),
+                    "references": arr("Precise Reference. 모든 씬에 실린다 (씬마다 다른 것은 shots[].references)", ref_in),
                 }, ["workspace", "sceneGroup", "shots"]),
                 self._generate_images,
+            ),
+            (
+                "get_images",
+                "★**generate_images 로 넣은 잡의 결과**를 받는다 (바깥 MCP 전용). 그때까지 나온 그림의 `file`·`path`·시드·씬과 "
+                "실패, 남은 장 수를 준다. `done` 이 true 면 그 잡이 끝났다. "
+                "결과가 있어야 다음 일을 할 수 있으면 `wait` 를 주어 끝날 때까지 기다린다. 받은 `file` 은 read_image 로 볼 수 있다.",
+                obj({"job_id": s("generate_images 가 준 job_id"),
+                     "wait": n(f"끝날 때까지 기다릴 최대 초 (최대 {int(WAIT_IMAGES_S)}). 비우면 기다리지 않고 지금까지 나온 것을 준다")},
+                    ["job_id"]),
+                self._get_images,
             ),
             (
                 "read_guide",
@@ -932,41 +947,50 @@ class Tools:
         ★`generate` 는 부르는 순간의 앱 상태(카드·이미지 입력 칸·슬롯당 장수)로 짜서, 조수가 고쳐 둔 것과 부르는 사이에
           사용자가 화면을 고치면 조수가 모르는 채로 바뀐 인풋이 나갔다. 이것은 인풋을 한 번에 받아 그것만으로 짠다.
         ★짜고 넣는 것은 앱이다 (`src/lib/queueImages.ts`). 이미지 입력·시드·계정 규칙이 화면과 같은 한 벌이라서다.
-          기다리는 것은 여기다: 큐의 결과(`genqueue.outcomes`)를 잡 id 로 본다. 그래서 앱을 새로 고쳐도 기다림이 안 끊긴다.
-        ★시간이 다 되면 그때까지 나온 것을 돌려준다. 나머지는 계속 만들어져 그 씬에 쌓인다."""
+        ★★**기다리지 않는다** (사용자 지시 2026-11-29: *"기다리지 않는건 그냥 기본으로 그렇게 되야하는거 아닌가?"*).
+          인풋은 큐에 넣는 순간 고정되므로 기다릴 까닭이 없다. 결과는 `get_images` 가 잡 id 로 준다."""
         r = await self.app.do("queue_images", a, timeout=180.0, ask=False)
         if r.get("error"):
             return r
         if not r.get("job_id"):
             return fail("blocked", "앱이 큐에 넣지 못했습니다.", retry="unsafe")
-        ws = str(r.get("workspace") or a.get("workspace") or "")
-        want = int(r.get("count") or 0)
-        o = await self.queue.wait_job(str(r["job_id"]), WAIT_IMAGES_S) if self.queue else None
-        o = o or {"images": [], "errors": [], "end": None}
-        images = []
-        for im in o["images"]:
-            rel = str(im.get("file") or "")
-            p = self.store.file_path(ws, rel) if rel else None
-            images.append({"file": rel, "path": str(p) if p else None, "seed": im.get("seed"), "scene": im.get("cell")})
-        out: dict[str, Any] = {
-            "ok": bool(images), "workspace": ws, "sceneGroup": r.get("sceneGroup"),
-            "scene_group_id": r.get("scene_group_id"), "images": images, "options": r.get("options"),
-        }
-        if o["errors"]:
-            out["failed"] = o["errors"]
-        if o["end"] == "cancelled":
-            out["cancelled"] = True
-        left = want - len(images) - sum(1 for e in o["errors"] if e.get("cell") is not None)
-        if o["end"] is None and left > 0:
-            out["waiting"] = left
-            out["note"] = (f"{int(WAIT_IMAGES_S // 60)}분 안에 다 나오지 않았습니다. 나머지 {left}장은 계속 만들어져 그 씬에 쌓입니다 "
-                           "(get_workspace 의 records 나 list_files 로 본다).")
-        did = f"「{r.get('sceneGroup')}」 씬 그룹에 {len(images)}장을 만듦"
-        if o["errors"]:
-            did += f" (실패 {len(o['errors'])})"
+        out = {k: r.get(k) for k in ("job_id", "count", "workspace", "sceneGroup", "scene_group_id", "tab", "options", "shots")}
+        out["ok"] = True
+        out["next"] = "결과는 get_images 에 이 job_id 를 주어 받는다 (기다려야 하면 wait)."
+        did = f"「{r.get('sceneGroup')}」 씬 그룹에 {r.get('count')}장을 큐에 넣음"
         out["did"] = did
         out["at"] = self._mark("generate_images", did, {"kind": "queue"},
-                               undoable=False, why="이미 Anlas 를 쓴 생성입니다")
+                               undoable=False, why="Anlas 가 드는 생성입니다")
+        return out
+
+    async def _get_images(self, a: dict) -> dict:
+        """`generate_images` 로 넣은 잡의 결과. ★큐의 결과(`genqueue.outcomes`)를 잡 id 로 본다 — 앱을 새로 고쳐도 끊기지 않는다.
+        ★`wait` 를 주면 그 잡이 끝나거나 시간이 다 될 때까지 기다리고, 어느 쪽이든 그때까지 나온 것을 돌려준다."""
+        jid = str(a.get("job_id") or "").strip()
+        o = self.queue.outcomes.get(jid) if self.queue else None
+        if o is None:
+            return fail("not_found", f"그런 잡이 없습니다: {jid} (앱을 다시 켰거나 오래된 잡이면 결과를 못 들고 있습니다. "
+                        "그림은 그 씬에 있으니 get_workspace 의 records 나 list_files 로 본다)", retry="never")
+        try:
+            wait = min(WAIT_IMAGES_S, max(0.0, float(a.get("wait") or 0)))
+        except (TypeError, ValueError):
+            return fail("unknown_field", "wait 는 초(숫자)여야 합니다.", retry="safe")
+        if wait and o["end"] is None:
+            await self.queue.wait_job(jid, wait)
+        images = []
+        for im in list(o["images"]):
+            rel = str(im.get("file") or "")
+            p = self.store.file_path(str(im.get("workspace") or ""), rel) if rel and im.get("workspace") else None
+            images.append({"file": rel, "path": str(p) if p else None, "seed": im.get("seed"), "scene": im.get("cell")})
+        errors = list(o["errors"])
+        left = max(0, int(o.get("total") or 0) - len(images) - sum(1 for e in errors if e.get("cell") is not None))
+        out: dict[str, Any] = {"ok": True, "job_id": jid, "done": o["end"] is not None, "images": images}
+        if o["end"] is None:
+            out["waiting"] = left
+        elif o["end"] != "done":
+            out["end"] = o["end"]
+        if errors:
+            out["failed"] = errors
         return out
 
     def _get_ws(self, a: dict) -> dict:
@@ -1506,6 +1530,7 @@ def system_prompt(support: str = "", guide_block: str = "", lang: str = "") -> s
 #    사용자가 그때 열어 둔 다른 워크스페이스에 걸렸다 (2026-11-27). 화면 밖 워크스페이스 작업은 `lib/bgWorkspace`.
 #  ★그 단락의 `generate_images` (2026-11-29): 그림만 만드는 일은 앱 상태를 거치지 않고 인풋 한 번에 결과를 받는다
 #    (사용자 지시: AI 가 보낸 인풋이 아웃풋을 받을 때까지 안 바뀌게). 앱의 프롬프트를 고치는 일만 편집 도구와 `generate` 다.
+#    넣고 바로 돌아오며 결과는 `get_images` 다 (사용자 지시: 기다리지 않는 것이 기본).
 SYSTEM = """You are the assistant inside PeroPix 3.0, an image generation app.
 The user makes art with NovelAI (NAI); a prompt is **Danbooru tags** joined by commas.
 
@@ -1568,10 +1593,12 @@ Principles:
   user opens that workspace or you move on to another one - add them right before you generate.
   ★★**When the job is just making images from prompts you write, use `generate_images`, not
   `generate`.** It takes the whole input in one call (prompt, negative, characters, image inputs,
-  options), queues exactly that, waits until the images are done and returns their files. It does not
-  read or change the user's cards, scenes or image inputs, so nothing the user does on screen changes
-  what you sent. The images are saved into the scene you name (make it first with `create_scene` if it
-  does not exist). Use the edit tools and `generate` only when the user wants the prompts in the app
+  options), queues exactly that and returns a `job_id` right away - it does not wait, so carry on
+  with other work and collect the files with `get_images` (pass `wait` when you need them before you
+  can go on). It does not read or change the user's cards, scenes or image inputs, so nothing the user
+  does on screen changes what you sent. The images are saved into the scene you name (make it first
+  with `create_scene` if it does not exist). A reference only one scene needs goes in that shot's
+  `references`. Use the edit tools and `generate` only when the user wants the prompts in the app
   itself changed.
 - **Danbooru tags are the default** - they reproduce best. Look one up with **search_tags**
   first and prefer what you find. Words outside the dictionary are allowed; just be clear

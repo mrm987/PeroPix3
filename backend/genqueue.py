@@ -138,9 +138,10 @@ class GenerationQueue:
         self.cli_events: list[dict] = []
         self.cli_sequence = 0
 
-        #: ★잡마다 **무엇이 나왔나**. 바깥 조수의 `generate_images` 가 이것을 보고 끝까지 기다렸다가 파일을 돌려준다
-        #  (`agent.Tools._generate_images`, 사용자 지시 2026-11-29). 자리는 넣는 순간 만든다. 기다리는 쪽이
+        #: ★잡마다 **무엇이 나왔나**. 바깥 조수가 `generate_images` 로 넣은 잡의 결과를 `get_images` 로 받아 간다
+        #  (`agent.Tools._get_images`, 사용자 지시 2026-11-29). 자리는 넣는 순간 만든다. 묻는 쪽이
         #  잡 id 를 받기 전에 그림이 먼저 나와도 빠지지 않게 하려는 것이다. 채우는 것은 방송이다 (`_note`).
+        #  `total` 은 그 잡이 만들 장 수다 (남은 장을 세는 데 쓴다).
         self.outcomes: dict[str, dict] = {}
 
     # ── 차선 ──
@@ -155,7 +156,7 @@ class GenerationQueue:
 
     def add_job(self, request: Any, count: int, lane_id: str = "", lane_name: str = "") -> str:
         job_id = self.lane(lane_id, lane_name).add_job(request, count)
-        self.outcomes[job_id] = {"images": [], "errors": [], "end": None, "ev": asyncio.Event()}
+        self.outcomes[job_id] = {"images": [], "errors": [], "end": None, "total": count, "ev": asyncio.Event()}
         while len(self.outcomes) > OUTCOME_LIMIT:
             self.outcomes.pop(next(iter(self.outcomes)))
         return job_id

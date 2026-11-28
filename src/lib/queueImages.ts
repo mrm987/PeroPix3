@@ -9,7 +9,7 @@
  *    실제로 나간 옵션은 답에 싣는다.
  *  ★이미지 입력은 화면과 같은 규칙을 쓴다. 그림을 가리키는 말은 `findImage` 가 풀고, 거르는 규칙과 기본값은
  *    이미지 입력 한 벌(`makeImageInput` 의 `payload`)이 정한다. 모델이 안 받는 것은 조용히 빼지 않고 거절한다.
- *  ★그림이 다 나올 때까지 기다리는 것은 백엔드다 (`backend/agent.py` 의 `_generate_images`). 여기는 넣고 잡 id 를 돌려준다.
+ *  ★여기는 넣고 잡 id 를 돌려준다. 결과는 백엔드가 잡 id 로 준다 (`backend/agent.py` 의 `_get_images`).
  */
 import { api } from "./backend";
 import { err, nearBy, type ActionError } from "./actions.ts";
@@ -29,10 +29,10 @@ import { kindColor } from "../cards/kindColor";
 import { t } from "../i18n";
 
 type CharIn = { prompt?: unknown; uc?: unknown; x?: unknown; y?: unknown; name?: unknown };
-type ShotIn = { scene?: unknown; prompt?: unknown; negative?: unknown; characters?: unknown; seed?: unknown };
+type ShotIn = { scene?: unknown; prompt?: unknown; negative?: unknown; characters?: unknown; seed?: unknown; references?: unknown };
 type Fail = { error: ActionError };
 
-/** 한 번에 넣는 장 수 상한. 백엔드가 기다리는 시간(25분) 안에 끝나는 양이다 */
+/** 한 번에 넣는 장 수 상한. `get_images` 가 한 번에 기다리는 시간(25분) 안에 끝나는 양이다 */
 const MAX_TOTAL = 50;
 const REF_MODES: RefMode[] = ["character&style", "character&style_anyoutfit", "character", "character_mainoutfit", "style", "costume"];
 
@@ -159,21 +159,27 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
     // ★구워 둔 인코딩이 있으면 그대로 쓴다 (돈이 안 나간다)
     await box.getState().syncVibeCache();
   }
-  for (const r of refs) {
-    const mode = (str(r.mode) || "character&style") as RefMode;
-    if (!REF_MODES.includes(mode))
-      return err("unknown_field", `모르는 레퍼런스 갈래입니다: ${mode}`, { given: mode, candidates: REF_MODES, retry: "safe" });
-    if (mode === "costume" && !cap.outfit_refs)
-      return err("blocked", `${params.model} 은 costume 레퍼런스를 받지 않습니다.`, { retry: "never" });
-    const got = await findImage(str(r.image), ws);
-    if ("error" in got) return got;
-    box.getState().addRef({
-      image: got.data, name: got.name, mode,
-      strength: num(r.strength) ?? 1,
-      fidelity: num(r.fidelity) !== undefined ? clamp01(num(r.fidelity)!) : 1,
-    });
-  }
-  if (refs.length) box.getState().setRefOn(true);
+  /** 레퍼런스를 한 벌에 담는다. 공통 것과 씬마다의 것이 같은 규칙을 지난다 */
+  const addRefs = async (to: typeof box, list: Record<string, unknown>[]): Promise<Fail | null> => {
+    for (const r of list) {
+      const mode = (str(r.mode) || "character&style") as RefMode;
+      if (!REF_MODES.includes(mode))
+        return err("unknown_field", `모르는 레퍼런스 갈래입니다: ${mode}`, { given: mode, candidates: REF_MODES, retry: "safe" });
+      if (mode === "costume" && !cap.outfit_refs)
+        return err("blocked", `${params.model} 은 costume 레퍼런스를 받지 않습니다.`, { retry: "never" });
+      const got = await findImage(str(r.image), ws);
+      if ("error" in got) return got;
+      to.getState().addRef({
+        image: got.data, name: got.name, mode,
+        strength: num(r.strength) ?? 1,
+        fidelity: num(r.fidelity) !== undefined ? clamp01(num(r.fidelity)!) : 1,
+      });
+    }
+    if (list.length) to.getState().setRefOn(true);
+    return null;
+  };
+  const refFail = await addRefs(box, refs);
+  if (refFail) return refFail;
   const base = (a.base ?? null) as Record<string, unknown> | null;
   if (base) {
     const got = await findImage(str(base.image), ws);
@@ -215,6 +221,18 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
       name: str(c.name).trim() || t("cards.charN", { n: i + 1 }),
     }));
     if (people.some((c) => !c.prompt.trim())) return err("unknown_field", `씬 「${cell.name}」 에 prompt 가 빈 캐릭터가 있습니다.`, { retry: "safe" });
+    /* ★이 씬에만 더할 레퍼런스 (사용자 지시 2026-11-29: 캐릭터마다 다른 참조 그림을 한 번에). 공통 것 뒤에 붙여
+         이 씬의 장에만 싣는다. 큐는 장마다 받은 값을 공통 값 위에 덮는다 (`server._process_job`) */
+    const own = (Array.isArray(shot.references) ? shot.references : []) as Record<string, unknown>[];
+    let shotRefs: unknown[] | undefined;
+    if (own.length) {
+      if (vibes.length) return err("blocked", `씬 「${cell.name}」: vibes 와 references 는 함께 못 씁니다 (NAI 제약).`, { retry: "never" });
+      if (!cap.char_ref) return err("blocked", `${params.model} 은 Precise Reference 를 받지 않습니다.`, { retry: "never" });
+      const one = makeImageInput(() => params.model, () => params);
+      const f = await addRefs(one, own);
+      if (f) return f;
+      shotRefs = [...((images.precise_references as unknown[]) ?? []), ...((one.getState().payload().precise_references as unknown[]) ?? [])];
+    }
     /* ★★**이 장을 뽑은 구조를 남긴다** (`docs` 「그림이 생기는 모든 자리가 구조를 남겨야 한다」). 없으면 이 그림에서
          「설정 불러오기」·「새 탭으로 복제」를 눌렀을 때 캐릭터 카드가 사라진다. 보낸 글 그대로 블록 하나씩이다. */
     const env = {
@@ -244,6 +262,7 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
         negative_prompt: negative,
         characters: people.map((c) => ({ prompt: c.prompt, uc: c.uc, center: c.center, use_coord: coords })),
         env,
+        ...(shotRefs ? { precise_references: shotRefs } : {}),
       });
     }
     planned.push({ scene: cell.name, scene_id: cell.id, images: count });
