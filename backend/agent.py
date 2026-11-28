@@ -815,8 +815,11 @@ class Tools:
                         "variety_plus": {"type": "boolean"}, "transparent_bg": {"type": "boolean"},
                         "furry_mode": {"type": "boolean"},
                     }),
-                    "base": obj({"image": s("i2i 바탕 그림. 절대 경로 · gallery:번호 · gallery:경로 · output:경로(이 워크스페이스) · 보관함 이름"),
-                                 "strength": n("얼마나 바꾸나 0~1 (기본 0.7)"), "noise": n("노이즈 0~1 (기본 0)")},
+                    "base": obj({"image": s("i2i · 인페인트 바탕 그림. 절대 경로 · gallery:번호 · gallery:경로 · output:경로(이 워크스페이스) · 보관함 이름"),
+                                 "strength": n("얼마나 바꾸나 0~1 (기본 0.7)"), "noise": n("노이즈 0~1 (기본 0, 인페인트에서는 안 쓴다)"),
+                                 "mask": s("주면 **인페인트**다. 다시 그릴 곳을 흰색, 남길 곳을 검은색으로 칠한 그림 (image 와 같은 꼴로 가리킨다. 바탕 그림과 같은 크기로 만든다. "
+                                           "다르면 요청 해상도로 늘려 맞춘다). 인페인트는 바이브를 못 쓰고, 레퍼런스는 그 모델이 받을 때만 쓴다"),
+                                 "inpaint_strength": n("인페인트 강도 0~1 (기본 1 = 흰 곳을 완전히 새로 그린다)")},
                                 ["image"]),
                     "vibes": arr("Vibe Transfer (V4.5 계열만, references 와 함께 못 쓴다). 인코딩은 장당 2 Anlas 이고 구워 둔 것은 그대로 쓴다",
                                  obj({"image": s("그림. base.image 와 같은 꼴"),

@@ -17,7 +17,7 @@ import { makeBlock, newId, parseSegs, type Block } from "./blocks";
 import { findImage } from "./findImage.ts";
 import { sizeForBase } from "./baseSize.ts";
 import { randomSeed } from "./seedRounds";
-import { caps, isKnownModel, MODELS } from "./naiModels";
+import { caps, isKnownModel, MODELS, refCaps } from "./naiModels";
 import { GEN_FIELDS } from "./appActions";
 import { allCells, useWs, type SceneGroup, type Spec } from "../store/workspace";
 import { b64Size, type GenParams } from "../store/gen";
@@ -37,6 +37,27 @@ const MAX_TOTAL = 50;
 const REF_MODES: RefMode[] = ["character&style", "character&style_anyoutfit", "character", "character_mainoutfit", "style", "costume"];
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+/** 마스크에 다시 그릴 곳(흰색)이 있나. 서버가 마스크를 회색조로 읽고 155 이상을 다시 그릴 곳으로 보는 것과 같은 기준이다
+ *  (`backend/imgutil.quantize_mask_8px`). ★다 검으면 바뀌는 곳 없이 Anlas 만 나간다. 못 읽으면 null */
+async function maskHasWhite(b64: string): Promise<boolean | null> {
+  const im = new Image();
+  const ok = await new Promise<boolean>((res) => {
+    im.onload = () => res(true);
+    im.onerror = () => res(false);
+    im.src = "data:image/png;base64," + b64;
+  });
+  if (!ok || !im.naturalWidth) return null;
+  const c = document.createElement("canvas");
+  c.width = im.naturalWidth;
+  c.height = im.naturalHeight;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  g.drawImage(im, 0, 0);
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  for (let i = 0; i < px.length; i += 4) if (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114 >= 155) return true;
+  return false;
+}
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -137,13 +158,23 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
   const box = makeImageInput(() => params.model, () => params);
   const vibes = (Array.isArray(a.vibes) ? a.vibes : []) as Record<string, unknown>[];
   const refs = (Array.isArray(a.references) ? a.references : []) as Record<string, unknown>[];
+  const base = (a.base ?? null) as Record<string, unknown> | null;
+  /* ★마스크를 주면 인페인트다 (사용자 지시 2026-11-29: 컷 모양 마스크로 인페인트). 인페인트는 실리는 것이 다르다 —
+       바이브는 서버가 빼고, 레퍼런스는 그 모델의 인페인트가 받을 때만 실린다 (`store/imageInput` 의 `riding`).
+       조용히 빠지게 두지 않고 거절한다 */
+  const masked = !!base && !!str(base.mask).trim();
+  const rcap = masked ? refCaps(params.model, true) : cap;
+  const refOk = masked ? rcap.char_ref && rcap.char_ref_inpaint : cap.char_ref;
+  const hasShotRefs = shots.some((x) => Array.isArray(x.references) && x.references.length);
   if (vibes.length && refs.length)
     return err("blocked", "vibes 와 references 는 함께 못 씁니다 (NAI 제약).", { retry: "never" });
+  if (vibes.length && masked)
+    return err("blocked", "인페인트(base.mask)는 Vibe Transfer 를 받지 않습니다.", { retry: "never" });
   if (vibes.length && !cap.vibe)
     return err("blocked", `${params.model} 은 Vibe Transfer 를 받지 않습니다.`, { retry: "never" });
   if (vibes.length > MAX_VIBES) return err("blocked", `바이브는 ${MAX_VIBES}장까지입니다.`, { retry: "never" });
-  if (refs.length && !cap.char_ref)
-    return err("blocked", `${params.model} 은 Precise Reference 를 받지 않습니다.`, { retry: "never" });
+  if ((refs.length || hasShotRefs) && !refOk)
+    return err("blocked", `${params.model} 은 ${masked ? "인페인트에서 " : ""}Precise Reference 를 받지 않습니다.`, { retry: "never" });
   for (const [i, v] of vibes.entries()) {
     const got = await findImage(str(v.image), ws);
     if ("error" in got) return got;
@@ -165,8 +196,8 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
       const mode = (str(r.mode) || "character&style") as RefMode;
       if (!REF_MODES.includes(mode))
         return err("unknown_field", `모르는 레퍼런스 갈래입니다: ${mode}`, { given: mode, candidates: REF_MODES, retry: "safe" });
-      if (mode === "costume" && !cap.outfit_refs)
-        return err("blocked", `${params.model} 은 costume 레퍼런스를 받지 않습니다.`, { retry: "never" });
+      if (mode === "costume" && !rcap.outfit_refs)
+        return err("blocked", `${params.model} 은 ${masked ? "인페인트에서 " : ""}costume 레퍼런스를 받지 않습니다.`, { retry: "never" });
       const got = await findImage(str(r.image), ws);
       if ("error" in got) return got;
       to.getState().addRef({
@@ -180,7 +211,6 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
   };
   const refFail = await addRefs(box, refs);
   if (refFail) return refFail;
-  const base = (a.base ?? null) as Record<string, unknown> | null;
   if (base) {
     const got = await findImage(str(base.image), ws);
     if ("error" in got) return got;
@@ -189,6 +219,19 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
     const patch: Record<string, unknown> = { baseMode: "img2img" };
     if (num(base.strength) !== undefined) patch.baseStrength = clamp01(num(base.strength)!);
     if (num(base.noise) !== undefined) patch.baseNoise = clamp01(num(base.noise)!);
+    if (masked) {
+      // ★마스크는 그림과 같은 꼴로 가리킨다. 크기는 서버가 요청 해상도로 맞춘다 (`imgutil.quantize_mask_8px`)
+      const m = await findImage(str(base.mask), ws);
+      if ("error" in m) return m;
+      const white = await maskHasWhite(m.data);
+      if (white === null) return err("unknown_field", `마스크를 그림으로 읽지 못했습니다: ${str(base.mask)}`, { retry: "safe" });
+      if (!white)
+        return err("unknown_field", "마스크에 다시 그릴 곳(흰색)이 없습니다. 흰색이 다시 그릴 곳, 검은색이 남길 곳입니다 (투명 대신 검은색으로 칠한다).", { retry: "safe" });
+      patch.baseMode = "inpaint";
+      // ★`setBase` 가 마스크를 비우므로 그 뒤에 넣는다 (`GalleryMeta.applyRecordedBase` 와 같다)
+      patch.baseMask = m.data;
+      if (num(base.inpaint_strength) !== undefined) patch.baseInpaintStrength = clamp01(num(base.inpaint_strength)!);
+    }
     s.patchBase(patch as never);
     // ★크기를 안 줬으면 그림에 맞춘다 (사람이 베이스 그림을 넣을 때와 같은 규칙, `fitSizeToBase`)
     if (opt.vals.width === undefined && opt.vals.height === undefined) {
