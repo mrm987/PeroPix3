@@ -54,8 +54,9 @@ async function fromKeep(rel: string, base: string): Promise<FoundImage> {
   return { data: await urlToBase64(keepUrl(base, rel)), name: rel.split("/").pop() ?? rel, from: `gallery:${rel}` };
 }
 
-/** 그림 하나를 찾아 바이트까지 가져온다. 못 찾거나 여럿이면 오류를 돌려준다. */
-export async function findImage(spec: string): Promise<FoundImage | { error: ActionError }> {
+/** 그림 하나를 찾아 바이트까지 가져온다. 못 찾거나 여럿이면 오류를 돌려준다.
+ *  `workspace` 는 `output:` 이 볼 워크스페이스다. 비우면 지금 열린 것이다 (바깥 조수의 `generate_images` 는 그 생성의 워크스페이스를 준다) */
+export async function findImage(spec: string, workspace?: string): Promise<FoundImage | { error: ActionError }> {
   const want = String(spec ?? "").trim();
   if (!want) return err("not_found", "어느 그림인지 적어 주세요.", { what: "image", retry: "never" });
   const base = await backendUrl();
@@ -76,7 +77,7 @@ export async function findImage(spec: string): Promise<FoundImage | { error: Act
     // 2) `output:` — 지금 워크스페이스의 생성물 (`list_files` 가 주는 상대경로)
     if (/^output:/i.test(want)) {
       const rel = want.slice(7).replace(/^[\\/]+/, "");
-      const ws = useWs.getState().current;
+      const ws = workspace || useWs.getState().current;
       if (!ws) return err("no_workspace", "열린 워크스페이스가 없습니다.", { retry: "never" });
       return { data: await urlToBase64(imgUrl(base, ws, rel)), name: rel.split("/").pop() ?? rel,
                from: `output:${rel}` };

@@ -27,6 +27,10 @@ from typing import Any
 RECENT_LIMIT = 500
 #: CLI 한 턴이 흘리는 줄 수 상한. 실측 2026-08-15: 도구를 16번 쓴 턴이 33줄이었다
 RECENT_CLI_LIMIT = 2000
+#: 결과를 들고 있는 잡 수 상한 (`GenerationQueue.outcomes`). 오래된 것부터 버린다
+OUTCOME_LIMIT = 200
+#: 방송 종류 → 잡이 끝난 모양
+_ENDS = {"job_done": "done", "job_cancelled": "cancelled", "job_error": "error"}
 
 
 class Lane:
@@ -134,6 +138,11 @@ class GenerationQueue:
         self.cli_events: list[dict] = []
         self.cli_sequence = 0
 
+        #: ★잡마다 **무엇이 나왔나**. 바깥 조수의 `generate_images` 가 이것을 보고 끝까지 기다렸다가 파일을 돌려준다
+        #  (`agent.Tools._generate_images`, 사용자 지시 2026-11-29). 자리는 넣는 순간 만든다. 기다리는 쪽이
+        #  잡 id 를 받기 전에 그림이 먼저 나와도 빠지지 않게 하려는 것이다. 채우는 것은 방송이다 (`_note`).
+        self.outcomes: dict[str, dict] = {}
+
     # ── 차선 ──
     def lane(self, lane_id: str, name: str = "") -> Lane:
         """그 계정의 차선 — 없으면 만든다. 이름은 부를 때마다 최신으로 맞춘다 (개명이 따라오게)."""
@@ -145,7 +154,46 @@ class GenerationQueue:
         return ln
 
     def add_job(self, request: Any, count: int, lane_id: str = "", lane_name: str = "") -> str:
-        return self.lane(lane_id, lane_name).add_job(request, count)
+        job_id = self.lane(lane_id, lane_name).add_job(request, count)
+        self.outcomes[job_id] = {"images": [], "errors": [], "end": None, "ev": asyncio.Event()}
+        while len(self.outcomes) > OUTCOME_LIMIT:
+            self.outcomes.pop(next(iter(self.outcomes)))
+        return job_id
+
+    def _note(self, d: dict) -> None:
+        """방송 하나를 그 잡의 결과에 옮겨 적는다. ★잡의 모든 소식이 `broadcast` 를 지나므로 여기 한 곳이다."""
+        kind = d.get("type")
+        if kind == "queue_cancelled":
+            # ★시작도 안 한 잡은 취소로 걷히면 끝 소식이 안 온다. 큐에도 없고 돌고 있지도 않으면 끝난 것이다
+            live = {j["id"] for j in self.all_jobs()}
+            for jid, o in self.outcomes.items():
+                if o["end"] is None and jid not in live:
+                    o["end"] = "cancelled"
+                    o["ev"].set()
+            return
+        o = self.outcomes.get(str(d.get("job_id") or ""))
+        if o is None:
+            return
+        if kind == "image":
+            o["images"].append({k: d.get(k) for k in ("file", "seed", "cell", "cell_id", "workspace")})
+        elif kind == "image_error":
+            o["errors"].append({"cell": d.get("cell"), "error": str(d.get("error") or "")[:500]})
+        elif kind in _ENDS:
+            if kind == "job_error":
+                o["errors"].append({"cell": None, "error": str(d.get("error") or "")[:500]})
+            o["end"] = _ENDS[kind]
+            o["ev"].set()
+
+    async def wait_job(self, job_id: str, timeout: float) -> dict | None:
+        """그 잡이 끝나기를 기다린다. 시간이 다 돼도 **그때까지 나온 것**을 돌려준다 (그때 `end` 는 None 이다)."""
+        o = self.outcomes.get(job_id)
+        if o is None:
+            return None
+        try:
+            await asyncio.wait_for(o["ev"].wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+        return o
 
     def all_jobs(self) -> list[dict]:
         """대기 중인 잡과 **지금 도는 잡** 전부 (차선 순서)."""
@@ -228,6 +276,7 @@ class GenerationQueue:
 
     async def broadcast(self, data: dict) -> None:
         """★**스냅샷을 순회한다** (위 주석 2번)."""
+        self._note(data)
         dead: list[tuple[str, Any]] = []
         for client_id, ws in list(self.clients.items()):
             try:

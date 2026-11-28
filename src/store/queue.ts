@@ -106,7 +106,8 @@ type S = {
   error: string;
 
   connect: () => Promise<void>;
-  enqueue: (base: Record<string, unknown>, items?: Record<string, unknown>[], count?: number) => Promise<void>;
+  /** 큐에 넣는다. 서버가 준 잡 id 를 돌려준다 (바깥 조수의 `generate_images` 가 그 잡이 끝나기를 기다린다) */
+  enqueue: (base: Record<string, unknown>, items?: Record<string, unknown>[], count?: number) => Promise<string>;
   /** 이 탭의 대기 목록 (슬롯 순서대로). 맨 앞이 **지금 만드는 중**이다 */
   pendingOf: (groupId: string) => Pending[];
   /** ★취소는 **하나**다 — 지금 나간 장만 남기고 나머지를 전부 뺀다 (사용자 결정 2026-08-18).
@@ -330,8 +331,9 @@ export const useQueue = create<S>((set, get) => ({
     if (useUi.getState().focusNewPending && last?.cellId && last.workspace === useWs.getState().current) {
       useSceneFocus.getState().focusPending(last.cellId, last.id);
     }
+    let job = "";
     try {
-      await api("/api/generate/queue", {
+      const r = await api<{ job_id?: string }>("/api/generate/queue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         /* ★★**그리는 중인 그림을 흘려 줄까** (`useUi.streamPreview`, 사용자 지시 2026-08-26).
@@ -340,6 +342,7 @@ export const useQueue = create<S>((set, get) => ({
              (탭마다 갈릴 값이 아니라 지금 화면 설정이다). */
         body: JSON.stringify({ base: { ...base, stream: useUi.getState().streamPreview }, items, count }),
       });
+      job = String(r?.job_id ?? "");
     } catch (e) {
       // 보내지 못했으면 잡아 둔 자리를 도로 뺀다
       const ids = new Set(add.map((x) => x.id));
@@ -348,6 +351,7 @@ export const useQueue = create<S>((set, get) => ({
       useAnlasMeter.getState().disarm(String(base.account ?? "") || undefined);
       throw e;
     }
+    return job;
   },
   pendingOf: (groupId) => get().pending.filter((p) => p.groupId === groupId),
 
@@ -398,6 +402,12 @@ async function flushSpec(out: Record<string, unknown>) {
  */
 // ★플러그인 호스트(`lib/pluginHost`)도 이 창구를 쓴다 — `ask=false` 로, 승인 카드를 지나지 않는다 (2026-09-07)
 export async function runAction(action: string, args: Record<string, any>, ask = true): Promise<Record<string, unknown>> {
+  /* ★바깥 조수의 `generate_images` 가 시키는 일이다 (도구 목록에는 없다). 화면을 안 보고 받은 것으로만 큐에 넣으므로
+     화면 자리 맞추기(`alignToTurn`)도 숨은 창(`routeWorkspace`)도 거치지 않는다 (`lib/queueImages`) */
+  if (action === "queue_images") {
+    const { queueImages } = await import("../lib/queueImages");
+    return (await queueImages(args)) as Record<string, unknown>;
+  }
   /* ★★**다른 워크스페이스를 가리키면 화면을 옮기지 않고 숨은 창에서 한다** — 바깥 에이전트(MCP)만이다
      (사용자 지시 2026-11-28, `lib/bgWorkspace`). 앱 안 조수가 가리키면 거절한다 (생성만은 예전처럼 넣는다). */
   const { routeWorkspace } = await import("../lib/bgWorkspace");

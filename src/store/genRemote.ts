@@ -1,11 +1,20 @@
 import { api } from "../lib/backend";
 import { promptOf, useWs, type Spec } from "./workspace";
-import { defaultParams, queueGroup, tabImageSnap, useGen } from "./gen";
+import { defaultParams, queueGroup, tabImageSnap, useGen, type GenParams } from "./gen";
 import { usePrompt } from "./prompt";
 import { payloadOfSnap, useImageInput } from "./imageInput";
 import { resolveAccount, useAccounts } from "./accounts";
 import { randomSeed } from "../lib/seedRounds";
 import { liftCardLock } from "../lib/sceneCards";
+
+/** 그 탭에서 생성 버튼을 눌렀다면 쓸 **생성 옵션**. 지금 화면의 탭이면 화면의 값, 아니면 그 탭에 담아 둔 것이다.
+ *  ★담아 둔 것이 없는 탭은 탭을 옮겨 갔을 때와 같다 — 같은 워크스페이스면 지금 값, 아니면 기본값 (`watchTabParams`).
+ *  ★바깥 조수의 `generate_images` 도 안 준 옵션을 이것으로 채운다 (`lib/queueImages`). */
+export function paramsOfTab(spec: Spec, tabId: string | undefined, here: boolean): GenParams {
+  if (here && tabId === spec.activeTab) return useGen.getState().params;
+  const tab = (spec.tabs ?? []).find((c) => c.id === tabId);
+  return { ...(tab?.gen ? { ...defaultParams(), ...tab.gen } : here ? useGen.getState().params : defaultParams()) };
+}
 
 /** **보고 있지 않은 씬 그룹**으로 생성을 넣는다 — 같은 워크스페이스의 다른 씬 그룹이든, 다른 워크스페이스든
  *  (사용자 지시 2026-08-08: "워크스페이스2에 큐 10개").
@@ -57,10 +66,7 @@ export async function queueToWorkspace(
   const tab = (spec.tabs ?? []).find((c) => c.id === tabId);
   /** 그 탭이 **지금 화면의 탭**인가 — 그러면 프롬프트·생성 옵션·이미지 입력이 화면에 살아 있다 */
   const live = here && tabId === spec.activeTab;
-  const params = live
-    ? useGen.getState().params
-    // ★담아 둔 것이 없는 탭은 탭을 옮겨 갔을 때와 같다 — 같은 워크스페이스면 지금 값, 아니면 기본값 (`watchTabParams`)
-    : { ...(tab?.gen ? { ...defaultParams(), ...tab.gen } : here ? useGen.getState().params : defaultParams()) };
+  const params = paramsOfTab(spec, tabId, here);
   const images = live
     ? useImageInput.getState().payload()
     : payloadOfSnap(here && tabId ? tabImageSnap(tabId) : null, params);

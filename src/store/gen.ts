@@ -110,6 +110,15 @@ export const NAI_MAX = { steps: 50, cfg: 10 };
  *  화면과 서버가 다른 식을 쓰면 표시 해상도·Anlas 가 실제 청구와 어긋난다. */
 export { alignTo64 } from "../lib/align";
 
+/** 그림(base64)의 크기. 못 읽으면 null 이다. 베이스 그림에 해상도를 맞출 때 쓴다 (아래 `fitSizeToBase` · `lib/queueImages`) */
+export const b64Size = (b64: string): Promise<{ w: number; h: number } | null> =>
+  new Promise((res) => {
+    const im = new Image();
+    im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight });
+    im.onerror = () => res(null);
+    im.src = "data:image/png;base64," + b64;
+  });
+
 /** 베이스 그림을 넣었을 때 **해상도를 그 그림에 맞춘다** — 공홈이 하는 그대로다
  *  (`lib/baseSize` 머리 주석). 잠그지 않는다: 값만 채우고 사용자가 바꿀 수 있다.
  *
@@ -117,12 +126,7 @@ export { alignTo64 } from "../lib/align";
  *    3.0 에 통째로 빠져 있던 자리다 (실측 2026-08-13).
  *  ★바꿨으면 **알린다** — 말없이 숫자가 바뀌면 사용자가 자기가 고른 값을 잃었다고 느낀다. */
 export async function fitSizeToBase(b64: string): Promise<void> {
-  const size = await new Promise<{ w: number; h: number } | null>((res) => {
-    const im = new Image();
-    im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight });
-    im.onerror = () => res(null);
-    im.src = "data:image/png;base64," + b64;
-  });
+  const size = await b64Size(b64);
   if (!size) return;
   const next = sizeForBase(size.w, size.h);
   const cur = useGen.getState().params;

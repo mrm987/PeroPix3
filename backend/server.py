@@ -1125,11 +1125,20 @@ async def set_agent_workspace(body: WsNowBody):
     return {"ok": True, "workspace": app_cmd.workspace}
 
 
+def _outside(request: Request) -> bool:
+    """바깥 에이전트(MCP)에서 온 요청인가.
+    ★표식이 먼저다. 개발 모드에서는 문을 안 잠가 열쇠로 못 가른다 (`mcp_stdio` 의 ★★주).
+      잠긴 배포판에서는 둘 다 맞는다: MCP 열쇠로 들어오고 표식도 달고 온다."""
+    return (request.headers.get("x-peropix-outside") == "1"
+            or bool((request.scope.get("state") or {}).get("outside")))
+
+
 @app.get("/api/agent/tools")
-async def agent_tools():
+async def agent_tools(request: Request):
     """★**언제나 같은 목록**이다. 화면이 붙어 있든 말든 상관없다 —
-    앞선 구조는 화면이 올려 준 것에 기대서, 화면이 안 붙으면 도구가 0개가 됐다."""
-    return {"tools": tools.specs(), "ready": True}
+    앞선 구조는 화면이 올려 준 것에 기대서, 화면이 안 붙으면 도구가 0개가 됐다.
+    ★바깥 에이전트에만 보이는 도구가 있다 (`agent.OUTSIDE_ONLY`)."""
+    return {"tools": tools.specs(outside=_outside(request)), "ready": True}
 
 
 @app.post("/api/agent/call")
@@ -1141,11 +1150,7 @@ async def agent_call(body: AgentCall, request: Request):
     있으면 카드가 600초를 붙들기만 한다. 기록도 그쪽 앱에 남으므로 여기 남길 이유가 없다.
     ★**앱 안의 조수는 그대로 묻는다.** 그쪽은 우리가 `--allowedTools mcp__peropix__*` 로
       클라이언트 승인을 꺼 두므로(`cliagent.argv`), 우리 카드가 유일한 방어선이다."""
-    # ★표식이 먼저다 — 개발 모드에서는 문을 안 잠가 열쇠로 못 가른다 (`mcp_stdio` 의 ★★주).
-    #   잠긴 배포판에서는 둘 다 맞는다: MCP 열쇠로 들어오고 표식도 달고 온다.
-    outside = (request.headers.get("x-peropix-outside") == "1"
-               or bool((request.scope.get("state") or {}).get("outside")))
-    return await tools.call(body.name, body.input, outside=outside)
+    return await tools.call(body.name, body.input, outside=_outside(request))
 
 
 # ── 로컬 에이전트 CLI ─────────────────────────────────────────────
@@ -2403,7 +2408,7 @@ app_cmd = App(Q.clients)
 #   모듈 함수를 직접 부르는 테스트는 이걸 못 잡는다 (`test_tools.py`). HTTP 로 뚫는 판정이 필요하다.
 # ★조수의 변경 이력 — 사람의 `Ctrl+Z` 와 **따로** 굴러간다 (`agentlog.py` 머리 주석)
 AGENT_LOG = agentlog.AgentLog(DATA_DIR)
-tools = Tools(cards, store, files, WS_ROOT, meta, _notify, app_cmd, GUIDE, AGENT_LOG)
+tools = Tools(cards, store, files, WS_ROOT, meta, _notify, app_cmd, GUIDE, AGENT_LOG, queue=Q)
 
 
 class QueueBody(BaseModel):

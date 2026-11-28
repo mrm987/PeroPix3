@@ -213,6 +213,12 @@ def _tab_model(spec: dict) -> str:
 #: ★한 턴에 실을 수 있는 그림 수 — 상한이 없으면 컨텍스트가 통째로 찬다 (2-7)
 MAX_IMAGES = 4
 
+#: ★바깥 에이전트(MCP)에만 보이는 도구 (사용자 지시 2026-11-29). 앱 안 조수는 화면에서 일하므로 이것을 안 쓴다.
+#:  목록(`specs`)에서 빠지고, 앱 안에서 부르면 거절한다 (`call`).
+OUTSIDE_ONLY = {"generate_images"}
+#: `generate_images` 가 그림을 기다리는 한도(초). 중계(`mcp_stdio`)는 30분, 클로드 코드의 stdio MCP 유휴 한계도 30분이라 그 안이다
+WAIT_IMAGES_S = 1500.0
+
 #: ★★**승인 기준은 하나다 — 앱 액션이든 백엔드 도구든** (사용자 지시 2026-08-25).
 #:
 #:    hard : **생성물이 지워지거나**, 되돌릴 수 없는데 **비용이 큰 것**
@@ -408,8 +414,10 @@ class Tools:
       ★★**고치는 도구는 `at` 없이 성공하면 안 된다** — 판정이 잡는다."""
 
     def __init__(self, cards, store, files_mod, outputs: Path, meta_mod, notify: Callable, app: App,
-                 guide=None, log=None):
+                 guide=None, log=None, queue=None):
         self.cards = cards
+        # ★생성 큐 (`genqueue.GenerationQueue`). `generate_images` 가 잡이 끝나기를 여기서 기다린다
+        self.queue = queue
         # ★조수의 **변경 이력** (`agentlog.py`) — 되돌릴 근거. 사람의 `Ctrl+Z` 와 섞지 않는다
         self.log = log
         # ★앱이 들고 있는 **사용자 지침** (`guide.py`) — 엔진이 무엇이든 같은 것을 본다
@@ -496,7 +504,7 @@ class Tools:
         return r
 
     # ── 목록 ────────────────────────────────────────────────────
-    def specs(self) -> list[dict]:
+    def specs(self, outside: bool = False) -> list[dict]:
         """★**앱 액션은 빌드 때 뽑은 파일에서 온다** (`actions.json`, 2026-08-24).
 
         표(`_table`)에 손으로 적던 앱 도구가 **스키마는 여기, 구현은 앱**으로 나뉘어 있어
@@ -505,6 +513,7 @@ class Tools:
         out = [
             {"name": n, "description": d, "inputSchema": s}
             for n, d, s, _ in self._table()
+            if outside or n not in OUTSIDE_ONLY
         ]
         have = {x["name"] for x in out}
         for a in _actions():
@@ -567,6 +576,9 @@ class Tools:
     #    기다린다 — 그것을 감수하는 것은 쓰는 쪽의 선택이다.
 
     async def call(self, name: str, args: dict, outside: bool = False) -> dict:
+        if name in OUTSIDE_ONLY and not outside:
+            return fail("blocked", f"{name} 은 바깥(MCP) 전용입니다. 앱 안에서는 화면의 프롬프트를 고치고 generate 를 쓰세요.",
+                        retry="never")
         # ★★표에 없는 이름이라도 **액션 목록에 있으면 앱에 시킨다** (2026-08-24).
         #   ★기다리는 시간이 넉넉해야 한다: 되돌릴 수 없는 일 앞에서는 앱이 **승인 카드**를
         #     띄우고 사람이 누를 때까지 멈춘다 (`docs/agent-actions-design.md` 2-5).
@@ -758,6 +770,58 @@ class Tools:
                 None,  # 앱에 시킨다 (아래 _call_app)
             ),
             (
+                "generate_images",
+                "★**보낸 인풋 그대로 그림을 만들고, 다 나올 때까지 기다렸다가 파일을 돌려준다** (바깥 MCP 전용). "
+                "앱의 스타일 카드·캐릭터 카드·씬 프롬프트·이미지 입력 칸·슬롯당 장수를 **읽지도 바꾸지도 않는다**. "
+                "부른 후 사용자가 화면에서 무엇을 고쳐도 이 생성은 보낸 그대로 나간다. "
+                "그림은 그 워크스페이스의 그 씬에 저장되어 앱에서 보인다 (씬이 없으면 create_scene 으로 먼저 만든다). "
+                "생성 옵션 중 안 준 것은 그 씬 그룹이 속한 탭의 값을 쓴다. 답의 `options` 가 실제로 나간 값이다 "
+                "(퀄리티·UC 프리셋은 NAI 로 보낼 때 프롬프트에 덧붙는다). "
+                "★사용자가 **앱의 프롬프트를 고쳐 달라**고 하면 이것이 아니라 편집 도구와 generate 다. "
+                "Anlas 가 든다. 한 번에 50장까지, 최대 25분 기다린다. 받은 `file` 은 read_image 로 볼 수 있다.",
+                obj({
+                    "workspace": s("어느 워크스페이스 (이름)"),
+                    "sceneGroup": s("어느 씬 그룹. **id** 가 정확하다 (get_workspace 가 준다). 이름이면 그 워크스페이스에 하나뿐이어야 한다"),
+                    "tab": s("씬 그룹을 이름으로 줄 때 어느 탭의 것인지 (id 또는 이름)"),
+                    "shots": arr("만들 것. 씬 하나에 인풋 한 벌", obj({
+                        "scene": s("그림을 담을 씬. 그 씬 그룹 안의 id 또는 이름"),
+                        "prompt": s("프롬프트 전문 (그대로 나간다)"),
+                        "negative": s("Undesired Content 전문 (비우면 없음)"),
+                        "characters": arr("캐릭터 프롬프트. 차례가 곧 NAI 의 차례다", obj({
+                            "prompt": s("이 인물의 프롬프트"),
+                            "uc": s("이 인물의 UC"),
+                            "x": n("서는 자리 0~1 (왼쪽이 0). 한 명이라도 x·y 를 주면 좌표를 쓰고, 안 주면 NAI 가 배치한다"),
+                            "y": n("서는 자리 0~1 (위가 0)"),
+                            "name": s("앱에서 「설정 불러오기」 할 때 보일 캐릭터 카드 이름"),
+                        }, ["prompt"])),
+                        "seed": n("고정 시드. 주면 이 씬의 count 장이 모두 이 시드다. 비우면 장마다 새로 뽑는다"),
+                    }, ["scene", "prompt"])),
+                    "count": n("씬마다 몇 장 (기본 1)"),
+                    "options": obj({
+                        "model": s("모델 id (예: nai-diffusion-4-5-full)"),
+                        "width": n("가로"), "height": n("세로"), "steps": n("스텝"), "cfg": n("Prompt Guidance"),
+                        "cfg_rescale": n("Guidance Rescale 0~1"), "sampler": s("샘플러"), "scheduler": s("스케줄러"),
+                        "quality_preset": s('"standard" · "light" · "none" (모델마다 다르다)'),
+                        "uc_preset": s("UC 프리셋 이름 (None 이면 안 붙는다)"),
+                        "variety_plus": {"type": "boolean"}, "transparent_bg": {"type": "boolean"},
+                        "furry_mode": {"type": "boolean"},
+                    }),
+                    "base": obj({"image": s("i2i 바탕 그림. 절대 경로 · gallery:번호 · gallery:경로 · output:경로(이 워크스페이스) · 보관함 이름"),
+                                 "strength": n("얼마나 바꾸나 0~1 (기본 0.7)"), "noise": n("노이즈 0~1 (기본 0)")},
+                                ["image"]),
+                    "vibes": arr("Vibe Transfer (V4.5 계열만, references 와 함께 못 쓴다). 인코딩은 장당 2 Anlas 이고 구워 둔 것은 그대로 쓴다",
+                                 obj({"image": s("그림. base.image 와 같은 꼴"),
+                                      "strength": n("0~1 (비우면 모델 기본값)"),
+                                      "info_extracted": n("0.01~1 (비우면 모델 기본값)")}, ["image"])),
+                    "references": arr("Precise Reference", obj({
+                        "image": s("그림. base.image 와 같은 꼴"),
+                        "mode": s('"character&style"(기본) · "character" · "style". V5 는 "costume" · "character&style_anyoutfit" · "character_mainoutfit" 도'),
+                        "strength": n("기본 1"), "fidelity": n("0~1 (기본 1, V5 는 안 받는다)"),
+                    }, ["image"])),
+                }, ["workspace", "sceneGroup", "shots"]),
+                self._generate_images,
+            ),
+            (
                 "read_guide",
                 "사용자가 정한 **지침 전문**을 읽는다. 이 지침은 매 대화에 자동으로 실리므로 "
                 "평소엔 읽을 필요가 없다 — **고치기 전에** 읽어라 (통째로 덮어쓰기 때문에 "
@@ -861,6 +925,50 @@ class Tools:
         ]
 
     # ── 구현 ────────────────────────────────────────────────────
+    async def _generate_images(self, a: dict) -> dict:
+        """★★**받은 인풋 그대로 만들고 결과를 돌려준다** (사용자 지시 2026-11-29: *"api 호출하듯이 인풋 - 아웃풋으로 받아보게해서
+        ai가 보낸 인풋이 아웃풋 받을때까지 변동없게"*).
+
+        ★`generate` 는 부르는 순간의 앱 상태(카드·이미지 입력 칸·슬롯당 장수)로 짜서, 조수가 고쳐 둔 것과 부르는 사이에
+          사용자가 화면을 고치면 조수가 모르는 채로 바뀐 인풋이 나갔다. 이것은 인풋을 한 번에 받아 그것만으로 짠다.
+        ★짜고 넣는 것은 앱이다 (`src/lib/queueImages.ts`). 이미지 입력·시드·계정 규칙이 화면과 같은 한 벌이라서다.
+          기다리는 것은 여기다: 큐의 결과(`genqueue.outcomes`)를 잡 id 로 본다. 그래서 앱을 새로 고쳐도 기다림이 안 끊긴다.
+        ★시간이 다 되면 그때까지 나온 것을 돌려준다. 나머지는 계속 만들어져 그 씬에 쌓인다."""
+        r = await self.app.do("queue_images", a, timeout=180.0, ask=False)
+        if r.get("error"):
+            return r
+        if not r.get("job_id"):
+            return fail("blocked", "앱이 큐에 넣지 못했습니다.", retry="unsafe")
+        ws = str(r.get("workspace") or a.get("workspace") or "")
+        want = int(r.get("count") or 0)
+        o = await self.queue.wait_job(str(r["job_id"]), WAIT_IMAGES_S) if self.queue else None
+        o = o or {"images": [], "errors": [], "end": None}
+        images = []
+        for im in o["images"]:
+            rel = str(im.get("file") or "")
+            p = self.store.file_path(ws, rel) if rel else None
+            images.append({"file": rel, "path": str(p) if p else None, "seed": im.get("seed"), "scene": im.get("cell")})
+        out: dict[str, Any] = {
+            "ok": bool(images), "workspace": ws, "sceneGroup": r.get("sceneGroup"),
+            "scene_group_id": r.get("scene_group_id"), "images": images, "options": r.get("options"),
+        }
+        if o["errors"]:
+            out["failed"] = o["errors"]
+        if o["end"] == "cancelled":
+            out["cancelled"] = True
+        left = want - len(images) - sum(1 for e in o["errors"] if e.get("cell") is not None)
+        if o["end"] is None and left > 0:
+            out["waiting"] = left
+            out["note"] = (f"{int(WAIT_IMAGES_S // 60)}분 안에 다 나오지 않았습니다. 나머지 {left}장은 계속 만들어져 그 씬에 쌓입니다 "
+                           "(get_workspace 의 records 나 list_files 로 본다).")
+        did = f"「{r.get('sceneGroup')}」 씬 그룹에 {len(images)}장을 만듦"
+        if o["errors"]:
+            did += f" (실패 {len(o['errors'])})"
+        out["did"] = did
+        out["at"] = self._mark("generate_images", did, {"kind": "queue"},
+                               undoable=False, why="이미 Anlas 를 쓴 생성입니다")
+        return out
+
     def _get_ws(self, a: dict) -> dict:
         """★★**읽는 곳과 쓰는 곳을 맞춘다** (선결 조건 3-5, 2026-08-24).
 
@@ -1396,6 +1504,8 @@ def system_prompt(support: str = "", guide_block: str = "", lang: str = "") -> s
 #  ★문구는 실측으로 다듬어진 것이다. "정리"하지 말고, 바꿀 때는 까닭을 남길 것.
 #  ★「From outside the app」 단락 (2026-11-28): 바깥 에이전트에는 `[screen]` 줄이 없어, 주소 없이 보낸 레퍼런스·씬 잠금이
 #    사용자가 그때 열어 둔 다른 워크스페이스에 걸렸다 (2026-11-27). 화면 밖 워크스페이스 작업은 `lib/bgWorkspace`.
+#  ★그 단락의 `generate_images` (2026-11-29): 그림만 만드는 일은 앱 상태를 거치지 않고 인풋 한 번에 결과를 받는다
+#    (사용자 지시: AI 가 보낸 인풋이 아웃풋을 받을 때까지 안 바뀌게). 앱의 프롬프트를 고치는 일만 편집 도구와 `generate` 다.
 SYSTEM = """You are the assistant inside PeroPix 3.0, an image generation app.
 The user makes art with NovelAI (NAI); a prompt is **Danbooru tags** joined by commas.
 
@@ -1456,6 +1566,13 @@ Principles:
   and leaves the user's screen alone; without `workspace` the call lands in whatever is open.
   Image inputs (base image, vibes, references) are held in memory only and are dropped when the
   user opens that workspace or you move on to another one - add them right before you generate.
+  ★★**When the job is just making images from prompts you write, use `generate_images`, not
+  `generate`.** It takes the whole input in one call (prompt, negative, characters, image inputs,
+  options), queues exactly that, waits until the images are done and returns their files. It does not
+  read or change the user's cards, scenes or image inputs, so nothing the user does on screen changes
+  what you sent. The images are saved into the scene you name (make it first with `create_scene` if it
+  does not exist). Use the edit tools and `generate` only when the user wants the prompts in the app
+  itself changed.
 - **Danbooru tags are the default** - they reproduce best. Look one up with **search_tags**
   first and prefer what you find. Words outside the dictionary are allowed; just be clear
   about which ones you confirmed and which you did not. Write tags with spaces, not

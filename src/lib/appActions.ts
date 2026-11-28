@@ -345,8 +345,9 @@ defineAction({
      반드시 빠뜨린다). 대신 **허용 목록**으로 아무 이름이나 들어오는 것을 막는다. */
 
 /** 조수가 정해도 되는 생성 옵션 — 여기 없는 이름은 거절한다.
- *  ★막는 것: 저장 포맷·품질처럼 **파일이 달라지는 값**과, 화면이 따로 관리하는 것. */
-const GEN_FIELDS: Record<string, "number" | "string" | "boolean"> = {
+ *  ★막는 것: 저장 포맷·품질처럼 **파일이 달라지는 값**과, 화면이 따로 관리하는 것.
+ *  ★바깥 조수의 `generate_images` 도 이 목록으로 받는다 (`lib/queueImages`, 시드만 빼고) */
+export const GEN_FIELDS: Record<string, "number" | "string" | "boolean"> = {
   width: "number", height: "number", steps: "number", cfg: "number",
   seed: "number", cfg_rescale: "number",
   model: "string", sampler: "string", scheduler: "string",

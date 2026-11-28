@@ -34,7 +34,7 @@ export type BgApi = {
 /** 숨은 창이 화면 창에 기대는 것 — `window.__peropixBg` 에 둔다 (같은 오리진이라 숨은 창이 `parent` 로 닿는다) */
 export type BgHost = {
   ready: (api: BgApi) => void;
-  enqueue: (base: Record<string, unknown>, items?: Record<string, unknown>[], count?: number) => Promise<void>;
+  enqueue: (base: Record<string, unknown>, items?: Record<string, unknown>[], count?: number) => Promise<string>;
   /** 지금 큐 — 숨은 창의 「생성 중인가」 판정이 본다 (이름 바꾸기는 생성 중이면 거절된다, `store/workspace` 의 `generating`) */
   queueNow: () => { pending: unknown[]; progress: unknown };
 };
