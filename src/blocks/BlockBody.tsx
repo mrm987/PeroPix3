@@ -1,7 +1,7 @@
 import { composing } from "../lib/ime";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
-import { caretAfterTag, effW, liveTags, parseSegs, serializeBlock, setWeight, tagRuns, takeTag, type Block } from "../lib/blocks";
+import { caretAfterTag, effW, liveTags, serializeBlock, setWeight, tagRuns, takeTag, typed, type Block } from "../lib/blocks";
 import { Chip, ChipGroup } from "./Chip";
 import { pushUndo } from "../lib/undo";
 import { toEdit, toStore } from "../lib/softWrap";
@@ -283,7 +283,7 @@ export function BlockBody({
       const l = live.current;
       if (l.editing && !l.dropped) {
         const out = toStore(l.text);
-        l.onChange({ ...l.block, tags: parseSegs(out), src: out });
+        l.onChange(typed(l.block, out));
       }
     },
     [],
@@ -376,7 +376,7 @@ export function BlockBody({
        칩으로 쪼개 다시 조립하면 줄바꿈·간격이 바뀌어 나가는데, 글 상자는 사용자가
        글자를 직접 다루는 자리라 그 글자가 그대로 NAI 로 가야 한다. */
     const out = toStore(text);
-    const after = { ...block, tags: parseSegs(out), src: out };
+    const after = typed(block, out);
     logTextEdit(block, after);
     onChange(after);
     setEditing(false);
@@ -396,7 +396,7 @@ export function BlockBody({
     // ★사라질 때의 반영(`live`)이 **한 번 더 하지 않게** 여기서 바로 내린다 — 이미 담았다
     live.current.editing = false;
     const out = toStore(text);
-    const b = { ...block, tags: parseSegs(out), src: out };
+    const b = typed(block, out);
     logTextEdit(block, b);
     onChange(b);
     return b;
@@ -468,7 +468,7 @@ export function BlockBody({
                   const at = ta.current?.selectionStart ?? text.length;
                   setEditing(false);
                   const out = toStore(text);
-                  const b = { ...block, tags: parseSegs(out), src: out };
+                  const b = typed(block, out);
                   /* ★되돌리기는 **목록이 담는다** — 여기서도 담으면 한 걸음에 두 칸이 쌓여
                      Ctrl+Z 를 두 번 눌러야 한다. 목록 쪽 칸은 「그때의 목록으로」라 고친 글까지
                      함께 되돌린다 (`BlockList` 의 `enterAt`). */

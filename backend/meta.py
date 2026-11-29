@@ -408,31 +408,56 @@ def _remakeable(cand: str, prompt: str | None, model: str = "") -> bool:
     return cand.startswith("nsfw, ") == adds
 
 
+def _tail(neg: str, cand: str) -> str | None:
+    """프리셋 문구 뒤의 사용자 글 — `nai.resolve_uc` 의 **정확한 역**이다. 아니면 None.
+
+    ★`resolve_uc` 가 만드는 모양은 둘뿐이다: `문구` · `문구, 사용자 글`. 그래서 뗄 것은 `, ` 한 번뿐이고
+      그 뒤는 **공백까지 그대로** 둔다 (사용자 결정 2026-11-29: UC 가 글자 하나까지 원본과 같게).
+      예전에는 쉼표와 공백을 다 깎아, 사용자 글이 줄바꿈 하나뿐인 UC 는 다시 그리면 끝의 `, ` + 줄바꿈이
+      빠졌다 (공홈 샘플 78장 중 2장).
+    ★다른 모양(`문구,글` · `문구 글` · `문구, `)은 프리셋이 만든 것이 아니다."""
+    rest = neg[len(cand):]
+    if not rest:
+        return ""
+    if rest.startswith(", ") and len(rest) > 2:
+        return rest[2:]
+    return None
+
+
 def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = None,
                     strict: bool = False) -> str:
     """**이름을 알고** 떼어낸다 — 짐작하지 않는다 (`sent` · `tag_hint_uc_preset` 이 있을 때).
 
     ★못 찾으면 그대로 둔다. 억지로 떼면 사용자가 적은 네거티브가 잘려 나간다 —
       프리셋 본문을 손대 놓았거나, 프리셋이 맨 앞이 아닐 수 있다.
-    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
+    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable` · `_tail`).
+    ★`prompt` 가 None 이면(기록으로 이름을 앎) 정확한 역이 안 맞아도 쉼표 · 공백을 깎아 뗀다 — 기록이 그
+      프리셋을 켰다고 하므로, 못 떼면 다시 그릴 때 프리셋이 두 번 들어간다."""
     neg = neg or ""
-    for cand in sorted(
-        (c for n, c in _preset_candidates(model, strict) if n == name), key=len, reverse=True
-    ):
+    cands = sorted((c for n, c in _preset_candidates(model, strict) if n == name), key=len, reverse=True)
+    for cand in cands:
         if neg.startswith(cand) and _remakeable(cand, prompt, model):
-            return neg[len(cand):].lstrip(", ").lstrip()
+            rest = _tail(neg, cand)
+            if rest is not None:
+                return rest
+    if prompt is None:
+        for cand in cands:
+            if neg.startswith(cand):
+                return neg[len(cand):].lstrip(", ").lstrip()
     return neg
 
 
 def _strip_uc_preset(neg: str, model: str = "", prompt: str | None = None, strict: bool = False):
     """네거티브 앞에서 프리셋 태그를 감지·제거. 매칭되면 (이름, 나머지), 아니면 None.
 
-    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
+    ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`).
+    ★나머지는 `_tail` 로 뗀다 — `문구` 나 `문구, 사용자 글` 이 아니면 프리셋으로 안 본다."""
     neg = neg or ""
     for name, cand in _preset_candidates(model, strict):
         if neg.startswith(cand) and _remakeable(cand, prompt, model):
-            rest = neg[len(cand) :]
-            return name, rest.lstrip(", ").lstrip()
+            rest = _tail(neg, cand)
+            if rest is not None:
+                return name, rest
     return None
 
 

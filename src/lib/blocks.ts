@@ -39,6 +39,10 @@ export type Block = {
    *  ★칩을 고치면 자동으로 안 맞게 되어 정식 문법으로 다시 쓰인다. 글 상자에서 친 글은
    *    **친 그대로가 새 원문**이 된다 (`BlockBody`). */
   src?: string;
+  /** ★★원문을 **앞뒤 공백까지** 그대로 보낸다 — 그림에서 되살린 글에만 켠다 (사용자 결정 2026-11-29:
+   *  불러온 글만). 친 글은 앞뒤 공백을 깎아 보낸다 (`compileBlock`).
+   *  ★원문을 친 글로 바꾸는 자리는 `typed` 하나를 지나고, 거기서 꺼진다. */
+  exact?: boolean;
 };
 
 export const COLORS: BlockColor[] = [null, "blue", "teal", "purple", "amber", "red", "green"];
@@ -150,8 +154,14 @@ export function groupAll(bl: Block): Block {
   const next = canGroup(tags)
     ? tags.map((x, i) => (i > 0 && effW(x) != null && effW(x) === effW(tags[i - 1]) ? { ...x, g: true } : x))
     : tags.map((x) => ({ t: x.t, w: x.w }));
-  const { src: _drop, ...rest } = bl;
+  const { src: _drop, exact: _exact, ...rest } = bl;
   return { ...rest, tags: next };
+}
+
+/** 글 상자에서 친 글을 새 원문으로 — ★원문을 바꾸는 자리는 전부 이것을 지난다 (`Block.exact` 가 여기서 꺼진다). */
+export function typed(bl: Block, out: string): Block {
+  const { exact: _exact, ...rest } = bl;
+  return { ...rest, tags: parseSegs(out), src: out };
 }
 
 /** `i` 번째 칩의 가중치를 바꾼다 — ★묶음 안의 칩이면 **묶음 전체**가 함께 바뀐다 (가중치가 하나뿐이다).
@@ -237,12 +247,19 @@ function layoutTags(tags: Tag[]): { text: string; starts: number[] } {
  *  ★고친 블록은 보이는 대로 쓴다 (`layoutTags`). 글 상자에 보이는 글과 같다. */
 export function compileBlock(bl: Block): string {
   const tags = bl.tags.filter((x) => x.t.trim());
-  if (!tags.length) return "";
+  // ★그림에서 되살린 글은 공백뿐이어도 그대로 낸다 (`Block.exact`) — UC 칸에 줄바꿈만 적은 그림이 있다
+  if (!tags.length && !(bl.exact && bl.src && untouched(bl))) return "";
 
   if (untouched(bl)) {
-    const raw = weightDash(bl.src!.trim());
+    const src = bl.src!;
+    const core = src.trim();
+    const raw = weightDash(core);
     // ★세기를 안 되돌린 채 끝나면 `::` 하나로 막는다 — 그 한 글자 말고는 원문 그대로다
-    return endWeight(raw) != null ? `${raw}${/[-.\d]$/.test(raw) ? " ::" : "::"}` : raw;
+    const out = endWeight(raw) != null ? `${raw}${/[-.\d]$/.test(raw) ? " ::" : "::"}` : raw;
+    if (!bl.exact) return out;
+    // ★앞뒤 공백을 되붙인다 — 그림에 남은 글자 그대로다
+    const lead = src.length - src.trimStart().length;
+    return src.slice(0, lead) + out + src.slice(lead + core.length);
   }
 
   return layoutTags(tags).text;

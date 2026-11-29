@@ -1,7 +1,7 @@
 import { observeSize } from "../lib/floatWin";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
-import { dupSet, liveTags, makeBlock, parseSegs, putTag, takeTag, type Block } from "../lib/blocks";
+import { dupSet, liveTags, makeBlock, parseSegs, putTag, takeTag, typed, type Block } from "../lib/blocks";
 import { useReorder } from "../lib/useReorder";
 import { moveTo } from "../lib/moveTo";
 import { useTagDrag, type Spot } from "./useTagDrag";
@@ -275,7 +275,7 @@ export function BlockList({
     pushUndo(t("common.undoBlockAdd"), () => onChange(blocks), libZone);
     auto.current.add(nb.id);
     const n = blocks.slice();
-    n[i] = { ...b, tags: parseSegs(head), src: head };
+    n[i] = typed(b, head);
     n.splice(i + 1, 0, nb);
     onChange(n);
     setEditId(nb.id);
