@@ -393,16 +393,19 @@ def _preset_candidates(model: str, strict: bool = False) -> list[tuple[str, str]
     return out
 
 
-def _remakeable(cand: str, prompt: str | None) -> bool:
-    """그 후보를 `nai.resolve_uc` 가 다시 만들 수 있나.
+def _remakeable(cand: str, prompt: str | None, model: str = "") -> bool:
+    """그 후보를 그 모델의 `nai.resolve_uc` 가 다시 만들 수 있나.
 
-    ★★`nsfw, ` 는 베이스 프롬프트에 nsfw 가 **없을 때만** 붙는다 (공홈 `J()` 와 같다).
-      그러니 프롬프트에 nsfw 가 있는데 `nsfw, ` + 본문으로 시작하면 프리셋이 만든 것이
-      아니다 — 프리셋으로 읽으면 다시 그릴 때 그 `nsfw, ` 가 빠진다.
-    ★모델은 보지 않는다. 밖에서 가져온 NAI 그림에는 모델 id 가 없어서다."""
-    if prompt is None or not cand.startswith("nsfw, "):
+    ★★`nsfw, ` 는 모델이 예외집합(`nai.NO_NSFW_PREFIX`)에 없고 베이스 프롬프트에 nsfw 가
+      **없을 때만** 붙는다 (공홈 `J()` 와 같다). 붙어야 하는데 없거나 안 붙어야 하는데 있는 모양은
+      프리셋이 만든 것이 아니다 — 프리셋으로 읽으면 다시 그릴 때 `nsfw, ` 가 빠지거나 새로 붙는다
+      (PeroChat 데스크 부탁 2026-11-29: V5 Curated 에 `nsfw, ` + 본문 · V5 Full 에 nsfw 없는 본문).
+    ★모델을 모르면 예외집합 밖의 모델(V4.5 Full 등)로 본다 — WorldChat 의 같은 규칙과 맞춘다.
+    ★`prompt` 가 None 이면 보지 않는다 (기록으로 이름을 아는 경우)."""
+    if prompt is None:
         return True
-    return "nsfw" not in prompt.lower()
+    adds = model not in nai.NO_NSFW_PREFIX and "nsfw" not in prompt.lower()
+    return cand.startswith("nsfw, ") == adds
 
 
 def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = None,
@@ -416,7 +419,7 @@ def _strip_named_uc(neg: str, name: str, model: str = "", prompt: str | None = N
     for cand in sorted(
         (c for n, c in _preset_candidates(model, strict) if n == name), key=len, reverse=True
     ):
-        if neg.startswith(cand) and _remakeable(cand, prompt):
+        if neg.startswith(cand) and _remakeable(cand, prompt, model):
             return neg[len(cand):].lstrip(", ").lstrip()
     return neg
 
@@ -427,7 +430,7 @@ def _strip_uc_preset(neg: str, model: str = "", prompt: str | None = None, stric
     ★`prompt` 를 주면 다시 만들 수 없는 모양은 건너뛴다 (`_remakeable`)."""
     neg = neg or ""
     for name, cand in _preset_candidates(model, strict):
-        if neg.startswith(cand) and _remakeable(cand, prompt):
+        if neg.startswith(cand) and _remakeable(cand, prompt, model):
             rest = neg[len(cand) :]
             return name, rest.lstrip(", ").lstrip()
     return None
@@ -755,9 +758,10 @@ def normalize(meta: dict | None, sent: dict | None = None, source: str = "") -> 
             #     시작해도 안 뗀다 (2026-08-21 지적의 그 경우)
             #   · 그 밖의 번호면 그 프리셋 본문을 먼저 대 보고, 못 찾으면 다른 프리셋으로 짐작한다
             #   · `Source` 로 모델을 알면 그 모델의 표만 본다
-            #   ★★공홈과 다른 곳이 둘이다 (사용자 결정 2026-11-29). 둘 다 공홈은 다시 그리면 글이 빠진다:
-            #     · 프롬프트에 nsfw 가 있는데 `nsfw, ` + 본문으로 시작하면 프리셋으로 안 본다
-            #       (`_remakeable`). 공홈은 프리셋으로 읽어서 `nsfw, ` 가 빠진다.
+            #   ★★공홈과 다른 곳이 둘이다 (사용자 결정 2026-11-29). 둘 다 공홈은 다시 그리면 글이 달라진다:
+            #     · 그 모델의 `resolve_uc` 가 다시 만들 수 없는 모양은 프리셋으로 안 본다 (`_remakeable`):
+            #       `nsfw, ` 가 붙어야 하는데 없거나, 안 붙어야 하는데 있으면. 공홈은 맨 앞 `nsfw, ` 를
+            #       먼저 떼고 보므로 프리셋으로 읽어서, 다시 그리면 `nsfw, ` 가 빠지거나 새로 붙는다.
             #     · UC 가 `lowres` 하나뿐이어도 비우지 않는다. 공홈은 비워서 `lowres` 가 빠진다.
             strict = bool(src_model)
             uc_hint = _hint(meta.get("tag_hint_uc_preset"), ("none", "heavy", "light", "human", "furry"))
