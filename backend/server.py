@@ -435,6 +435,15 @@ def _records_phase(todo: list[tuple[str, int]], layout: list[str] | None = None)
                 _RECORDS["done"] = i + 1
         for b in trash.sweep(WS_ROOT, forget=store.forget):
             print(f"[휴지통 비움] {b}")
+        # ★옛 보관이 설정을 잃은 WebP 그림을 원본으로 되돌린다 (`keep.restore_webp`, 2026-11-29).
+        #   저장 폴더 이전 **다음**이다 — 출처 표의 열쇠가 새 경로로 옮겨진 뒤에 원본을 찾는다.
+        try:
+            back = keep.restore_webp(KEEP_DIR, lambda k: store.file_path(*k.split("/", 1)) if "/" in k else None)
+            if back:
+                say("info", "keep", f"설정이 빠진 보관 그림 {len(back)}장을 원본 WebP 로 되돌림")
+        except Exception as e:
+            say("error", "keep", f"보관 그림을 되돌리지 못했습니다 ({e!r})")
+            print(traceback.format_exc(), flush=True)
     except Exception as e:
         say("error", "records", f"기록 정리가 멈췄습니다 ({e!r})")
         print(traceback.format_exc(), flush=True)
@@ -2964,7 +2973,6 @@ class KeepSave(BaseModel):
     workspace: str
     file: str
     folder: str = ""
-    meta: dict | None = None
 
 
 class KeepFiles(BaseModel):
@@ -3140,7 +3148,7 @@ def keep_save(body: KeepSave):
         raise HTTPException(404, "그림을 찾지 못했습니다")
     try:
         return keep.save(
-            KEEP_DIR, src, body.folder, body.meta, f"{body.workspace}/{body.file}"
+            KEEP_DIR, src, body.folder, f"{body.workspace}/{body.file}"
         )
     except ValueError as e:
         raise HTTPException(400, str(e))

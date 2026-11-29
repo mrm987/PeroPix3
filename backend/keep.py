@@ -5,8 +5,8 @@
 
   1. **워크스페이스를 넘는다.** 덱(스타일·캐릭터·포즈세트)과 같은 층이다 —
      "이번 작업"이 아니라 "내가 모아 둔 것"이라서.
-  2. **생성 옵션을 통째로 안고 간다.** 복사할 때 PNG 메타데이터를 그대로 옮기고,
-     원본에 없으면 화면이 준 것을 `Comment` 로 써 넣는다. 나중에 그대로 불러 쓸 수 있어야 한다.
+  2. **생성 옵션을 통째로 안고 간다.** 파일을 바이트째 복사하므로 PNG 의 tEXt 도 WebP 의
+     EXIF 도 그대로 따라온다. 나중에 그대로 불러 쓸 수 있어야 한다.
   3. **별표도 여기가 든다** (`.peropix.json`, 2026-08-18). 워크스페이스에 매달아 두면
      작업을 바꾸는 순간 같은 그림의 별표가 달라진다 (`docs/v2-port-audit.md` A4).
 
@@ -22,8 +22,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
-from PIL.PngImagePlugin import PngInfo
 
+import meta
 import thumbs
 import trash
 
@@ -348,11 +348,13 @@ def _slice(items: list, page: int, limit: int):
     return page, pages, items[start : start + limit]
 
 
-def save(root: Path, src: Path, folder: str, meta: dict | None, key: str = "") -> dict:
+def save(root: Path, src: Path, folder: str, key: str = "") -> dict:
     """작업 폴더의 그림 하나를 보관함으로 **복사**한다.
 
-    ★PNG 메타데이터를 그대로 옮긴다 — 그것이 "그대로 다시 쓸 수 있다"의 전부다.
-      원본에 `Comment` 가 없으면(포맷을 바꿨거나 밖에서 온 그림) 화면이 준 것을 써 넣는다.
+    ★★**바이트째 복사하고 확장자도 그대로 둔다** (사용자 결정 2026-11-29). 메타데이터가 그대로
+      따라오는 것이 "그대로 다시 쓸 수 있다"의 전부다. 예전에는 PNG 가 아니면 PNG 로 다시 구우며
+      글자 칸만 옮겨서, WebP 의 EXIF 에 든 설정이 통째로 빠졌다 (v2 의 「화면이 준 설정을 PNG 에
+      써 넣는다」를 옮겨 온 갈래였는데, 3.0 화면은 그 설정을 한 번도 보내지 않았다).
 
     ★★**누르면 언제나 보관이다 — 무르기(토글)는 걷어냈다** (사용자 결정 2026-08-29:
       *"넣기가 빼기로 변하는 게 비직관적. 계속 중복으로 보내는 게 더 직관적"*).
@@ -364,30 +366,18 @@ def save(root: Path, src: Path, folder: str, meta: dict | None, key: str = "") -
     d = safe_folder(root, folder)
     d.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    dst = d / f"{stamp}_{src.stem}.png"
+    ext = src.suffix.lower()
+    dst = d / f"{stamp}_{src.stem}{ext}"
     n = 2
     while dst.exists():
-        dst = d / f"{stamp}_{src.stem}_{n}.png"
+        dst = d / f"{stamp}_{src.stem}_{n}{ext}"
         n += 1
 
-    with Image.open(src) as im:
-        info = dict(im.info)
-        has_comment = "Comment" in info
-        if src.suffix.lower() == ".png" and (has_comment or not meta):
-            # 손대지 않는 것이 가장 정확하다 (다시 인코딩하지 않는다)
-            shutil.copy2(src, dst)
-            # ★★mtime 은 **보관한 지금**으로 (사용자 결정 2026-08-29: *"드롭한 순간의 시간순으로"*).
-            #   copy2 는 원본의 mtime(그림을 생성한 시각)을 보존하는데, 목록은 mtime 내림차순이라
-            #   옛 그림을 보관하면 중간에 끼어들었다 — 드롭·재인코딩 갈래는 지금 시각이라 섞였다.
-            dst.touch()
-        else:
-            png = PngInfo()
-            for k, v in info.items():
-                if isinstance(v, str):
-                    png.add_text(k, v)
-            if not has_comment and meta:
-                png.add_text("Comment", json.dumps(meta, ensure_ascii=False))
-            im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(dst, format="PNG", pnginfo=png)
+    shutil.copy2(src, dst)
+    # ★★mtime 은 **보관한 지금**으로 (사용자 결정 2026-08-29: *"드롭한 순간의 시간순으로"*).
+    #   copy2 는 원본의 mtime(그림을 생성한 시각)을 보존하는데, 목록은 mtime 내림차순이라
+    #   옛 그림을 보관하면 중간에 끼어들었다.
+    dst.touch()
 
     rel = dst.relative_to(root.resolve()).as_posix()
     bake_thumb(root, rel)                 # ★격자에서 기다리지 않게 여기서 굽는다 (그 함수의 ★★주)
@@ -395,6 +385,54 @@ def save(root: Path, src: Path, folder: str, meta: dict | None, key: str = "") -
         st["sources"][key] = rel
         _put_state(root, st)
     return {"file": rel, "removed": False}
+
+
+def restore_webp(root: Path, locate) -> list[str]:
+    """옛 보관이 설정을 잃은 WebP 그림을 **워크스페이스의 원본**으로 되돌린다 (사용자 결정 2026-11-29).
+    `locate("<ws>/<상대경로>") → 원본 Path | None`. 되돌린 보관본의 새 경로들을 준다.
+
+    ★옛 `save` 는 PNG 가 아니면 PNG 로 다시 구우며 글자 칸만 옮겼다. 대부분은 NAI 가 알파 채널에
+      한 벌 더 숨긴 설정이 함께 옮겨져 멀쩡하고, 알파가 없는 그림(인페인트 결과)만 설정이 통째로 빠졌다.
+      그래서 **보관본에서 설정이 안 읽히는 것만** 고친다.
+    ★출처 표(`sources`)에 적힌 것만 찾을 수 있다 — 같은 그림을 여러 번 보관했으면 마지막 것만 적혀 있다.
+    ★★**그림이 같을 때만** 바꾼다 (픽셀 대조). 그 사이 원본 자리에 다른 그림이 왔으면 건드리지 않는다.
+    ★옛 보관본은 휴지통으로 보낸다. 새 보관본은 옛것의 시각을 물려받아 목록 차례가 그대로다.
+      별표와 출처는 새 경로로 따라간다."""
+    st = _state(root)
+    moved: dict[str, str] = {}
+    for key, rel in st["sources"].items():
+        if not key.lower().endswith(".webp") or not rel.lower().endswith(".png") or rel in moved:
+            continue
+        old = root / rel
+        src = locate(key)
+        if not old.is_file() or not src or not src.is_file():
+            continue
+        if meta.read_raw(old.read_bytes()) or not meta.read_raw(src.read_bytes()):
+            continue
+        with Image.open(old) as a, Image.open(src) as b:
+            if a.size != b.size or a.convert("RGBA").tobytes() != b.convert("RGBA").tobytes():
+                continue
+        new = old.with_suffix(".webp")
+        n = 2
+        while new.exists():
+            new = old.with_name(f"{old.stem}_{n}.webp")
+            n += 1
+        shutil.copy2(src, new)
+        t = old.stat()
+        os.utime(new, (t.st_atime, t.st_mtime))
+        moved[rel] = new.relative_to(root).as_posix()
+    if not moved:
+        return []
+    r = trash.send_at(root, list(moved))
+    gone = {m["file"] for m in r["moved"]} - set(r["left"])
+    for rel in list(moved):
+        if rel not in gone:          # 옛것을 못 치웠으면 새것을 거둔다 — 같은 그림이 둘이 되지 않게
+            (root / moved.pop(rel)).unlink(missing_ok=True)
+    _remap(st, moved)
+    _put_state(root, st)
+    for r in moved.values():
+        bake_thumb(root, r)
+    return list(moved.values())
 
 
 def import_bytes(root: Path, data: bytes, name: str, folder: str = "") -> dict:
