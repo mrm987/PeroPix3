@@ -28,9 +28,12 @@ const isAbsPath = (s: string) => /^[a-zA-Z]:[\\/]/.test(s) || s.startsWith("\\\\
 
 /** 주소 하나를 base64 로 — ★`?b64=1` 을 붙인다 (`panels/ImageActions` 의 그 자리와 같은 이유:
  *  같은 주소를 `<img>` 가 no-cors 로 먼저 캐시해 두면 뒤의 `fetch` 가 CORS 로 막힌다).
- *  ★씬·큰 그림에서 이미지 입력 칸으로 끌어 넣을 때도 이것으로 원본을 받는다 (`ImageInputPanel` 의 `DropSlot`) */
+ *  ★씬·큰 그림에서 이미지 입력 칸으로 끌어 넣을 때도 이것으로 원본을 받는다 (`ImageInputPanel` 의 `DropSlot`)
+ *  ★★**언제나 다시 받는다** (`cache: "no-cache"`, 디스코드 제보 2026-12-02 후속). 받은 바이트는 NAI 로 나간다. 그림 주소에는
+ *    캐시 헤더가 없어 웹뷰가 수정 시각으로 신선도를 짐작하는데, 덮어쓰기는 같은 경로에 쓰므로 그동안 덮어쓰기 전 그림이 나갔다
+ *    (게스트 실측: 3일 된 그림을 `output:` 으로 한 번 넣은 후 덮어쓰고 다시 넣으니 옛 그림이 갔다). */
 export async function urlToBase64(url: string): Promise<string> {
-  const r = await fetch(url + (url.includes("?") ? "&" : "?") + "b64=1");
+  const r = await fetch(url + (url.includes("?") ? "&" : "?") + "b64=1", { cache: "no-cache" });
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
   const blob = await r.blob();
   return await new Promise<string>((res, rej) => {
