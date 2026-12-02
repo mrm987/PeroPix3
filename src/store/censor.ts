@@ -983,8 +983,11 @@ async function resolveSrc(im: CensorImage): Promise<{ src: string; size?: { w: n
        그대로 캔버스에 그리면 캔버스가 **오염**되어 `toBlob` 이 막힌다 — 즉 저장이 통째로
        안 된다 (실측 2026-08-23). `crossOrigin="anonymous"` 로도 되지만, 같은 주소를
        한쪽은 켜고 한쪽은 끄면 **브라우저 캐시가 어긋나 그림이 아예 안 뜬다** (이것도 실측).
-       blob 주소는 언제나 같은 오리진이라 그 함정이 처음부터 없다. */
-    const res = await fetch(fileMgrImg(await backendUrl(), im.rel));
+       blob 주소는 언제나 같은 오리진이라 그 함정이 처음부터 없다.
+       ★★**언제나 다시 묻는다** (`cache: "no-cache"`, 디스코드 제보 2026-12-02). 덮어쓰기로 저장한 그림을 다시 담으면
+         웹뷰가 캐시에 남은 덮어쓰기 전 그림을 줬다. 서버도 이제 `no-cache` 를 붙이지만(`server.REVALIDATE_IMG`),
+         그 전에 받아 둔 캐시 항목은 옛 헤더대로 한동안 그냥 쓰인다. 무대는 그 그림을 고쳐 저장하는 자리라 지금 디스크의 것이어야 한다. */
+    const res = await fetch(fileMgrImg(await backendUrl(), im.rel), { cache: "no-cache" });
     if (!res.ok) throw new Error(`그림을 못 읽었습니다 (${res.status})`);
     const src = URL.createObjectURL(await res.blob());
     cacheSet(im.id, src);

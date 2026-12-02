@@ -835,6 +835,10 @@ class ThumbBody(BaseModel):
 #   그래서 마음 놓고 오래 캐시해도 된다 — "위치는 그대로 두고 그림만 갈아 끼웠더니
 #   옛 그림이 계속 보인다"는 실사용 결함(2026-08-02)이 구조적으로 불가능하다.
 IMMUTABLE_IMG = {"Cache-Control": "public, max-age=31536000, immutable"}
+# ★★파일 관리 주소(`/api/files/img` · `/api/files/thumb`)는 **언제나 다시 묻는다** (디스코드 제보 2026-12-02).
+#   검열 · 일괄변환의 「덮어쓰기」가 같은 경로에 새 그림을 쓰는데, 캐시 헤더가 없으면 웹뷰가 Last-Modified 로
+#   신선도를 짐작한다 (며칠 된 그림이면 몇 시간). 그동안 덮어쓰기 전 그림이 그대로 나왔다.
+REVALIDATE_IMG = {"Cache-Control": "no-cache"}
 
 
 # ── 기본 ──────────────────────────────────────────────────────────
@@ -4160,7 +4164,7 @@ async def files_img(rel: str):
         raise HTTPException(400, str(e))
     if not p.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(p)
+    return FileResponse(p, headers=REVALIDATE_IMG)
 
 
 @app.get("/api/files/thumb/{rel:path}")
@@ -4175,7 +4179,7 @@ def files_thumb(rel: str):
         raise HTTPException(404, "not found")
     head = rel.replace("\\", "/").split("/", 1)[0]
     t = thumbs.derive(p, WS_ROOT / head / ".thumbs" / thumbs.flat_name(rel))
-    return FileResponse(t or p)
+    return FileResponse(t or p, headers=REVALIDATE_IMG)
 
 
 # ── 플러그인 (`docs/plugin-design.md`) ─────────────────────────────
