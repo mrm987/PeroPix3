@@ -44,6 +44,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 if __name__ == "__main__":
     sys.modules["server"] = sys.modules["__main__"]
 
+import anyio.from_thread
 from fastapi import File, Request, UploadFile, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -85,7 +86,7 @@ from blocklib import BlockLib
 from wildcards import Wildcards
 import thumbs
 from thumbs import Pins
-from workspace import HEAVY_KEYS, SpecCorrupt, SpecMismatch, Store, safe_name
+from workspace import HEAVY_KEYS, SpecCorrupt, SpecMismatch, Store, rev_of, safe_name
 
 # MCP 설정에 적어 줄 **지금 이 서버의 포트** (--port 로 바뀐다)
 # ★리로드 모드에서는 워커가 `main()` 을 안 거치고 모듈만 다시 읽는다 — 포트를 환경에서 받는다
@@ -2496,6 +2497,35 @@ def _notify(what: str) -> None:
     asyncio.create_task(Q.broadcast({"type": "data_changed", "what": what}))
 
 
+def _announce_rewrite(paths: list[Path]) -> None:
+    """★★덮어쓰기로 **워크스페이스 그림의 내용이 바뀌었다**. 열린 화면이 그 그림의 주소를 바꾸게 알린다
+    (디스코드 제보 2026-12-02 후속). 씬의 작은 그림은 주소가 같으면 1년짜리 캐시(`IMMUTABLE_IMG`)를 그대로 쓴다.
+    ★판(`rev`)은 `workspace.rev_of` 하나로 낸다. 다시 열 때 `Store.live_records` 가 같은 값을 준다.
+    ★동기 핸들러(스레드)에서도 부른다. 알리지 못해도 저장은 끝났으므로 넘어간다."""
+    root = WS_ROOT.resolve()
+    out = []
+    for p in paths:
+        try:
+            rel = p.resolve().relative_to(root)
+            rev = rev_of(p.stat())
+        except (ValueError, OSError):
+            continue                       # 워크스페이스 밖(떨군 그림 · 고른 폴더)은 씬에 없다
+        if len(rel.parts) > 1:
+            out.append({"ws": rel.parts[0], "file": "/".join(rel.parts[1:]), "rev": rev})
+    if not out:
+        return
+    msg = {"type": "data_changed", "what": "rewritten", "files": out}
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            anyio.from_thread.run(Q.broadcast, msg)
+        except Exception:
+            pass
+        return
+    asyncio.create_task(Q.broadcast(msg))
+
+
 app_cmd = App(Q.clients)
 # ★★이 이름이 위의 `import tools` 를 **가린다.** 그래서 모듈 쪽은 `tools_mod` 로 부른다.
 #   섞이면 `AttributeError` 로 **요청 때** 터진다 — 임포트 시점에는 조용하다.
@@ -3297,7 +3327,7 @@ async def tools_convert(body: ToolConvert):
     if not body.items:
         raise HTTPException(400, "그림이 없습니다")
     try:
-        return tools_mod.convert(
+        out = tools_mod.convert(
             WS_ROOT,
             [i.model_dump() for i in body.items],
             body.fmt,
@@ -3312,6 +3342,8 @@ async def tools_convert(body: ToolConvert):
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
+    _announce_rewrite([Path(r["dir"]) / r["saved"] for r in out["results"] if r.get("replaced")])
+    return out
 
 
 class ToolDest(BaseModel):
@@ -3679,6 +3711,7 @@ def censor_apply(body: CensorApply):
             dst.write_bytes(meta.write(packed, keep_meta[0], fmt, 95, keep_meta[1]))
         except Exception:
             dst.write_bytes(packed)
+        _announce_rewrite([dst])
         root = WS_ROOT.resolve()
         rel = dst.relative_to(root) if str(dst).startswith(str(root)) else dst
         return {"file": str(rel).replace("\\", "/"), "name": dst.name}
@@ -3797,6 +3830,7 @@ def edit_save(body: EditSave):
         if gone and not tools_mod.retire(WS_ROOT, gone):
             raise HTTPException(400, "옛 파일을 휴지통으로 못 보내 덮어쓰기를 멈췄습니다.")
         dst.write_bytes(packed)
+        _announce_rewrite([dst])
         return _edit_out(dst)
 
     if not body.dest:

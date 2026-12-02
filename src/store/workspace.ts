@@ -348,6 +348,8 @@ type S = {
   ) => Promise<void>;
   /** 화면이 그림을 못 읽었다 — **정말 없으면** 그 장을 목록에서 뺀다 (`forgetMissing` 의 ★★주) */
   forgetMissing: (file: string) => Promise<void>;
+  /** 덮어쓰기로 그림의 내용이 바뀌었다 (서버 `data_changed: rewritten`). 그 줄의 판(`rev`)만 갈아 끼워 주소를 바꾼다 */
+  rewritten: (files: { ws: string; file: string; rev: number }[]) => void;
   activeSceneGroup: () => SceneGroup | undefined;
   setActiveSceneGroup: (id: string) => void;
   /** 그 탭(`chars`)의 생성 옵션을 담아 둔다 (`store/gen` 이 부른다) */
@@ -1663,6 +1665,15 @@ export const useWs = create<S>((set, get) => ({
     const f = useSceneFocus.getState();
     if (f.file === file) f.focus(f.cell, null);
     if (f.picked.includes(file)) f.setPicked(f.picked.filter((x) => x !== file));
+  },
+
+  rewritten(files) {
+    /* ★★검열 · 일괄변환 · 이미지 편집의 덮어쓰기는 같은 경로에 쓴다 (디스코드 제보 2026-12-02 후속). 주소에 판을 실어야
+       씬이 1년짜리 캐시의 옛 그림 대신 새 그림을 받는다 (`imgUrl.ts` 의 `recVer`). 다시 열 때는 서버가 같은 판을 준다. */
+    const ws = get().current;
+    const rev = new Map(files.filter((f) => f.ws === ws).map((f) => [f.file, f.rev]));
+    if (!rev.size || !get().records.some((r) => rev.has(r.file))) return;
+    set({ records: get().records.map((r) => (rev.has(r.file) ? { ...r, rev: rev.get(r.file) } : r)) });
   },
 
   async deleteFiles(files, opts = {}) {

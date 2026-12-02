@@ -9,7 +9,7 @@ import { runningPendingId, stepKey, useQueue } from "../store/queue";
 import { removeTakes, saveTake, stepTake } from "../lib/sceneTakes";
 import { useUi } from "../store/ui";
 import { CanvasTabs } from "./CanvasTabs";
-import { imgUrl } from "../lib/imgUrl";
+import { imgUrl, recVer } from "../lib/imgUrl";
 import { Icon } from "../components/Icon";
 import { toast } from "../store/toast";
 import { ImageActions } from "./ImageActions";
@@ -454,7 +454,7 @@ function SceneActions({ floated, pad }: { floated?: boolean; pad?: boolean }) {
     >
     <div data-scene-actions={idle ? "idle" : "on"} inert={idle} style={{ flex: 1, minWidth: 0, opacity: idle ? 0.4 : 1 }}>
       <ImageActions
-        url={un ? `data:image/${un.preview.fmt};base64,${un.preview.b64}` : imgUrl(base, ws, file, rec?.ts)}
+        url={un ? `data:image/${un.preview.fmt};base64,${un.preview.b64}` : imgUrl(base, ws, file, rec ? recVer(rec) : undefined)}
         name={pend ? (pend.unsaved ? tr("scenes.unsaved") : "") : un ? tr("scenes.unsaved") : file.split("/").pop() ?? file}
         seed={pend ? pend.seed : (un ?? rec)?.seed ?? 0}
         loadMeta={loadMeta}
@@ -943,7 +943,7 @@ function ScenePreview() {
                   startDrag(e, {
                     dir: "image",
                     kind: cur?.preview ? "imageInput" : "image",
-                    img: { ws, file, url: cur ? takeSrc(cur, base, ws, true) : imgUrl(base, ws, file), v: cur?.ts },
+                    img: { ws, file, url: cur ? takeSrc(cur, base, ws, true) : imgUrl(base, ws, file), v: cur ? recVer(cur) : undefined },
                   })
           }
           onLoad={(e) => {

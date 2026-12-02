@@ -17,6 +17,9 @@ export type Rec = {
    *  (사용자 결정 2026-08-13: v2 의 버전 스택 `1/n` 은 작업할 때 오히려 불편하다).
    *  출처 기록일 뿐이므로, 이 값으로 결과를 묶는 코드를 새로 만들지 말 것. */
   enhance_of?: string | null;
+  /** ★기록 후에 **덮어쓴 그림**의 판 (파일 수정 시각 ms, 서버 `Store.live_records`). 그림 주소에 붙는다 (`imgUrl.ts` 의 `recVer`).
+   *  덮어쓰기는 같은 경로에 쓰고 `ts` 는 그대로라, 이것이 없으면 씬이 캐시의 옛 그림을 보인다. */
+  rev?: number;
   resolved?: unknown;
   /** ★**미저장** — 「자동 저장」을 껐을 때 나온 그림 (v2 `isPreviewOnly`).
    *

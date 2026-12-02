@@ -16,6 +16,11 @@
  *    레코드가 없는 자리(경로만 든 폴백)는 비워 둔다 — 그때는 그냥 경로 주소다. */
 const ver = (v?: string) => (v ? `?v=${encodeURIComponent(v)}` : "");
 
+/** 그림 한 장의 `v`. ★★덮어쓴 그림은 판(`rev`)까지 싣는다 (디스코드 제보 2026-12-02 후속): 검열 · 일괄변환 ·
+ *  이미지 편집의 덮어쓰기는 같은 경로에 쓰고 기록의 `ts` 는 그대로라, `ts` 만으로는 주소가 안 바뀌어 옛 캐시가 나왔다.
+ *  레코드로 주소를 만드는 자리는 전부 이것을 쓴다. */
+export const recVer = (r: { ts: string; rev?: number }) => (r.rev ? `${r.ts}.${r.rev}` : r.ts);
+
 export const imgUrl = (base: string, ws: string, file: string, v?: string) =>
   `${base}/api/file/${encodeURIComponent(ws)}/${file}${ver(v)}`;
 

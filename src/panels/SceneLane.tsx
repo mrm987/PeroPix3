@@ -13,7 +13,7 @@ import { cardLocked } from "../lib/sceneCards";
 import { applyCard } from "../lib/applyCard";
 import { TYPE } from "../styles/type";
 
-import { imgUrl, thumbUrlOf } from "../lib/imgUrl";
+import { imgUrl, recVer, thumbUrlOf } from "../lib/imgUrl";
 import { Icon } from "../components/Icon";
 import { Ratio, RATIO_LANDSCAPE, RATIO_PORTRAIT } from "../components/Ratio";
 import { kindColor } from "../cards/kindColor";
@@ -1248,8 +1248,9 @@ export function SceneLane() {
  *  ★규칙을 한 곳에 둔다 — 줄의 칸 · PIP · 끄는 잔상이 같은 판정을 써야 한다. */
 export function takeSrc(r: Rec, base: string, ws: string, thumb: boolean): string {
   if (r.preview) return `data:image/${r.preview.fmt};base64,${r.preview.b64}`;
-  // ★`ts` 를 주소에 싣는다 — 같은 경로에 다른 그림이 와도 옛 캐시가 안 나온다 (`imgUrl.ts` 의 ★★주)
-  return thumb ? thumbUrlOf(base, ws, r.file, r.ts) : imgUrl(base, ws, r.file, r.ts);
+  // ★`ts` 를 주소에 싣는다 — 같은 경로에 다른 그림이 와도 옛 캐시가 안 나온다 (`imgUrl.ts` 의 ★★주). 덮어쓴 그림은 판까지 (`recVer`)
+  const v = recVer(r);
+  return thumb ? thumbUrlOf(base, ws, r.file, v) : imgUrl(base, ws, r.file, v);
 }
 
 /** 비었을 때 — ★그릇만 있는 상태. 여기서는 씬을 못 만든다 (씬은 카드에 속한다) */
@@ -2319,7 +2320,7 @@ function SceneRow(
                 e.stopPropagation();
                 startTakeDrag(
                   e,
-                  { dir: "image", kind: un ? "imageInput" : "image", img: { ws: p.ws, file: r.file, url: takeSrc(r, p.base, p.ws, true), v: r.ts } },
+                  { dir: "image", kind: un ? "imageInput" : "image", img: { ws: p.ws, file: r.file, url: takeSrc(r, p.base, p.ws, true), v: recVer(r) } },
                   undefined,
                   tap,
                 );

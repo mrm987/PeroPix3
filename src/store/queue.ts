@@ -865,6 +865,7 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
     case "data_changed":
       if (m.what === "cards") void useCards.getState().load();
       if (m.what === "files") void useFiles.getState().reload();
+      if (m.what === "rewritten") useWs.getState().rewritten(m.files ?? []);
       break;
 
     // ★AI 가 시킨 **행동** — 이름 붙은 것만 한다 (도구 목록은 백엔드가 갖는다).

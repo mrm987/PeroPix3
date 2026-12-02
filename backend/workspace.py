@@ -82,6 +82,23 @@ THUMB_DIR = ".thumbs"
 #: 생성물 이름에서 **순번 앞** 구분자 (`file_lead` 의 ★주). 읽을 때는 옛 `_` 도 함께 본다 (`SEQ_SEPS`).
 SEQ_SEP = "-"
 SEQ_SEPS = re.compile(r"[-_]")
+#: 파일이 기록 시각보다 이만큼(ms) 넘게 늦게 고쳐졌으면 **덮어쓴 그림**이다 (`live_records` 의 `rev`).
+#  생성은 파일을 쓴 **후에** 지금 시각을 초 단위로 버려 적으므로 파일 시각은 늘 그 1초 안이다.
+#  ★넉넉히 잡지 않는다. 이 안에 덮어쓴 그림은 다시 열 때 판이 빠져 주소가 옛것으로 돌아간다 (게스트 실측: 2초로 두었을 때 1.75초 만의 덮어쓰기가 그랬다).
+REWRITE_SLACK_MS = 1000
+
+
+def rev_of(st: os.stat_result) -> int:
+    """그림 내용의 판. 파일 수정 시각(ms)이다. 화면이 그림 주소에 붙인다 (`src/lib/imgUrl.ts` 의 `recVer`)."""
+    return st.st_mtime_ns // 1_000_000
+
+
+def _ts_ms(ts) -> int:
+    """기록의 시각(지역시각 ISO) → ms. 못 읽으면 0 (그러면 판을 붙인다. 판이 붙어도 주소가 내용을 따라갈 뿐이다)."""
+    try:
+        return int(datetime.fromisoformat(str(ts)).timestamp() * 1000)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return 0
 
 _SAFE =re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -914,11 +931,22 @@ class Store:
         ★★**있는지는 폴더 목록으로 본다** (사용자 결정 2026-09-30). 한 장씩 물으면 그림 10만 장에
           9.5초였다 (실측). 색인에 나오는 폴더마다 목록을 **한 번씩** 읽으면 0.13초다.
           ★윈도우처럼 대소문자를 가리지 않는다 (`normcase`) — 한 장씩 물을 때와 같은 답이다.
+        ★★**기록 후에 덮어쓴 그림**에는 `rev`(지금 파일의 판, `rev_of`)를 붙인다 (디스코드 제보 2026-12-02 후속).
+          검열 · 일괄변환 · 이미지 편집의 덮어쓰기는 같은 경로에 쓰는데 기록의 `ts` 는 그대로라, 씬의 그림 주소가
+          안 바뀌어 1년짜리 캐시의 옛 그림이 나왔다. 덮어쓰지 않은 그림에는 안 붙인다 (주소가 그대로라 캐시도 그대로다).
         ★부르는 쪽은 스레드로 돈다 (`server.py` 의 규칙)."""
         d = self.dir_of(ws)
         recs = self.records(ws)
-        have: set[str] = set()
+        #: 있는 파일 → 그 판 (`rev_of`). ★윈도우는 폴더 목록이 수정 시각까지 들고 와서 더 묻지 않는다
+        have: dict[str, int] = {}
         seen: set[str] = set()
+
+        def rev(e: os.DirEntry) -> int:
+            try:
+                return rev_of(e.stat())
+            except OSError:
+                return 0                  # 그사이 사라졌다. 있는지는 목록이 정한다
+
         for r in recs:
             parent = str(r.get("file") or "").rpartition("/")[0]
             if parent in seen:
@@ -928,7 +956,7 @@ class Store:
                 with os.scandir(d / parent if parent else d) as it:
                     for e in it:
                         if e.is_file():
-                            have.add(os.path.normcase(f"{parent}/{e.name}" if parent else e.name))
+                            have[os.path.normcase(f"{parent}/{e.name}" if parent else e.name)] = rev(e)
             except OSError:
                 continue                  # 폴더째 없다 — 그 안의 줄은 전부 빠진다
         def listed(parent: str) -> None:
@@ -939,7 +967,7 @@ class Store:
                 with os.scandir(d / parent if parent else d) as it:
                     for e in it:
                         if e.is_file():
-                            have.add(os.path.normcase(f"{parent}/{e.name}" if parent else e.name))
+                            have[os.path.normcase(f"{parent}/{e.name}" if parent else e.name)] = rev(e)
             except OSError:
                 pass                      # 폴더째 없다 — 그 안의 줄은 전부 빠진다
 
@@ -953,7 +981,16 @@ class Store:
                     return True
             return False
 
-        return [r for r in recs if alive(str(r.get("file") or ""))]
+        out = []
+        for r in recs:
+            f = str(r.get("file") or "")
+            if not alive(f):
+                continue
+            mt = have.get(os.path.normcase(f), 0)
+            if mt and mt - _ts_ms(r.get("ts")) > REWRITE_SLACK_MS:
+                r = {**r, "rev": mt}
+            out.append(r)
+        return out
 
     def heavy_of(self, ws: str, file: str) -> dict:
         """그 그림의 **무거운 것**(`HEAVY_KEYS`: `resolved`·`env`). 없으면 빈 것.
