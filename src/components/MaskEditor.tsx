@@ -5,7 +5,7 @@ import { useImageInput } from "../store/imageInput";
 import { useUi } from "../store/ui";
 import {
   MIN_RECT,
-  SAFE_MARGIN,
+  RECT_MAX_PX,
   canFocus,
   clampRect,
   focusedPlan,
@@ -38,6 +38,17 @@ const GRID = 8;
 /** 칠한 자리를 보여 주는 색. ★보내는 마스크와 무관하다 (그쪽은 순흑백이다).
  *  파랑 계열은 사각형 테두리와 겹쳐서 빨강을 쓴다. */
 const PAINT_COLOR = "rgba(255,64,96,0.55)";
+
+/** 사각형을 어디서 잡았나 */
+type Hit = "nw" | "ne" | "sw" | "se" | "move" | "paint" | "outside";
+/** ★커서가 **누르면 무엇을 하는지**를 말한다 (사용자 지적 2026-12-08: *"박스 크기 조절할 때
+ *  커서가 안 변해서 비직관적임"*). 예전에는 어디서나 십자였다 */
+const CURSOR: Record<Hit, string> = {
+  nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize",
+  move: "move", paint: "crosshair", outside: "default",
+};
+/** 크기를 끄는 중에 막힌 것을 알리는 색. 파랑 테두리와 갈리고 어두운 덮개 위에서도 읽힌다 */
+const LIMIT_COLOR = "#fbbf24";
 
 export function MaskEditor() {
   const t = useI18n((s) => s.t);
@@ -78,6 +89,12 @@ export function MaskEditor() {
    *  값을 남겨 두는 것은 판 크기를 다시 손대게 될 때 좌표 환산이 이미 서 있게 하려는 것이다. */
   const natural = useRef({ w: 0, h: 0 });
   const drag = useRef<{ kind: "move" | "size"; corner?: string; sx: number; sy: number; r0: Rect } | null>(null);
+  /** 커서가 지금 사각형의 어디 위에 있나 — 커서 모양을 정한다 */
+  const [hover, setHover] = useState<Hit>("paint");
+  /** ★크기를 끄는 중에 **무엇에 막혔나** (사용자 지적 2026-12-08: *"더이상 박스 사이즈 못 바꾸는
+   *  지점에서 왜 안 바뀌는 건지 알기 어려움"*). 막힌 동안 테두리와 이름표가 그 이유를 말한다.
+   *  그림 끝은 눈에 보이므로 따로 알리지 않는다 */
+  const [limit, setLimit] = useState<"max" | "min" | null>(null);
   const drawing = useRef(false);
   const lastCell = useRef<{ gx: number; gy: number } | null>(null);
 
@@ -253,6 +270,8 @@ export function MaskEditor() {
     if (!cx) return;
     cx.clearRect(0, 0, cc.width, cc.height);
     if (!e || drag.current) return;
+    // 누르면 칠하지 않는 자리(모서리 · 띠 · 사각형 밖)에는 붓을 안 그린다
+    if (rect && !drawing.current && hitOf(at(e)) !== "paint") return;
     const { gx, gy } = cellAt(e);
     const span = Math.max(1, Math.floor(brush / GRID));
     const half = span >> 1;
@@ -293,7 +312,7 @@ export function MaskEditor() {
   const paintCell = (mx: CanvasRenderingContext2D, gx: number, gy: number) => {
     const key = `${gx},${gy}`;
     if (rect) {
-      const i = innerRect(rect);
+      const i = innerRect(rect, size.w, size.h);
       const cx = gx * GRID + GRID / 2;
       const cy = gy * GRID + GRID / 2;
       if (cx < i.x || cy < i.y || cx > i.x + i.w || cy > i.y + i.h) return;
@@ -368,15 +387,15 @@ export function MaskEditor() {
     });
 
   /** 모서리를 잡았나 · 띠를 잡았나 · 칠하는가 */
-  const hitOf = (p: { x: number; y: number }) => {
+  const hitOf = (p: { x: number; y: number }): Hit => {
     if (!rect) return "paint";
     const grab = Math.max(18, 44 / Math.max(kx, 1));
     for (const [hx, hy, k] of [
       [rect.x, rect.y, "nw"], [rect.x + rect.w, rect.y, "ne"],
       [rect.x, rect.y + rect.h, "sw"], [rect.x + rect.w, rect.y + rect.h, "se"],
-    ] as [number, number, string][])
+    ] as [number, number, Hit][])
       if (Math.abs(p.x - hx) < grab && Math.abs(p.y - hy) < grab) return k;
-    const i = innerRect(rect);
+    const i = innerRect(rect, size.w, size.h);
     if (p.x >= i.x && p.x <= i.x + i.w && p.y >= i.y && p.y <= i.y + i.h) return "paint";
     if (p.x >= rect.x && p.x <= rect.x + rect.w && p.y >= rect.y && p.y <= rect.y + rect.h) return "move";
     return "outside";
@@ -389,38 +408,48 @@ export function MaskEditor() {
     const o = oc.getContext("2d")!;
     o.clearRect(0, 0, size.w, size.h);
     if (!rect) return;
-    const i = innerRect(rect);
+    const i = innerRect(rect, size.w, size.h);
     o.fillStyle = "rgba(6,8,12,0.5)";
     o.fillRect(0, 0, size.w, rect.y);
     o.fillRect(0, rect.y + rect.h, size.w, size.h - rect.y - rect.h);
     o.fillRect(0, rect.y, rect.x, rect.h);
     o.fillRect(rect.x + rect.w, rect.y, size.w - rect.x - rect.w, rect.h);
-    // 여백 띠. 여기는 문맥으로만 간다 (칠이 안 된다)
+    // 여백 띠. 여기는 문맥으로만 간다 (칠이 안 된다). 그림 끝에 닿은 변은 띠가 없다
     o.fillStyle = "rgba(106,166,255,0.14)";
-    o.fillRect(rect.x, rect.y, rect.w, SAFE_MARGIN);
-    o.fillRect(rect.x, rect.y + rect.h - SAFE_MARGIN, rect.w, SAFE_MARGIN);
-    o.fillRect(rect.x, i.y, SAFE_MARGIN, i.h);
-    o.fillRect(rect.x + rect.w - SAFE_MARGIN, i.y, SAFE_MARGIN, i.h);
-    o.strokeStyle = "#6aa6ff";
+    o.fillRect(rect.x, rect.y, rect.w, i.y - rect.y);
+    o.fillRect(rect.x, i.y + i.h, rect.w, rect.y + rect.h - i.y - i.h);
+    o.fillRect(rect.x, i.y, i.x - rect.x, i.h);
+    o.fillRect(i.x + i.w, i.y, rect.x + rect.w - i.x - i.w, i.h);
+    const line = limit ? LIMIT_COLOR : "#6aa6ff";
+    o.strokeStyle = line;
     o.lineWidth = Math.max(2, Math.round(size.w / 420));
     o.strokeRect(rect.x, rect.y, rect.w, rect.h);
     const hs = Math.max(8, Math.round(size.w / 120));
-    o.fillStyle = "#6aa6ff";
+    o.fillStyle = line;
     for (const [hx, hy] of [
       [rect.x, rect.y], [rect.x + rect.w, rect.y],
       [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h],
     ])
       o.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
-    // ★보내는 크기와 확대율은 **사각형에 붙여** 적는다. 그림을 안 가리게 테두리 바깥쪽에
+    // ★보내는 크기와 확대율은 **사각형에 붙여** 적는다. 그림을 안 가리게 테두리 바깥쪽에.
+    //   크기를 끌다 막혔으면 그 이유를 같은 줄에 잇는다 — 끄는 동안 보는 곳이 여기다
     const plan = focusedPlan({ ...rect, w: Math.round(rect.w * kx), h: Math.round(rect.h * ky) });
-    const label = `${plan.req.width}×${plan.req.height}${plan.scale >= 1.05 ? `  ×${plan.scale.toFixed(1)}` : ""}`;
-    const fs = Math.max(13, Math.round(size.w / 52));
+    const size1 = `${plan.req.width}×${plan.req.height}${plan.scale >= 1.05 ? `  ×${plan.scale.toFixed(1)}` : ""}`;
+    const label = limit ? `${size1}  ${t(limit === "max" ? "focus.capMax" : "focus.capMin")}` : size1;
+    // ★글자 크기는 **화면 픽셀**로 정한다. 그림 픽셀로 정하면 큰 그림을 작게 띄웠을 때 8px 밑으로
+    //   줄어 막힌 이유를 못 읽는다 (게스트 실측 2026-12-08: 1024×1536 을 0.42 배로 띄우니 8.4px)
+    const ppx = view?.w ? size.w / view.w : 1;
+    const fs = Math.round(13 * ppx);
     o.font = `${fs}px ui-monospace, Consolas, monospace`;
-    o.fillStyle = "#6aa6ff";
+    o.fillStyle = line;
     const tw = o.measureText(label).width;
     const lx = Math.max(2, Math.min(rect.x, size.w - tw - 4));
-    o.fillText(label, lx, rect.y - fs * 0.4 > fs ? rect.y - fs * 0.4 : rect.y + rect.h + fs);
-  }, [rect?.x, rect?.y, rect?.w, rect?.h, size.w, size.h, kx, ky]);
+    // 위에 자리가 없으면 아래, 아래도 그림 끝이면 사각형 안쪽 위에 (안 보이는 자리에 쓰지 않는다)
+    const ly = rect.y - fs * 0.4 > fs ? rect.y - fs * 0.4
+      : rect.y + rect.h + fs <= size.h ? rect.y + rect.h + fs
+      : rect.y + fs * 1.2;
+    o.fillText(label, lx, ly);
+  }, [rect?.x, rect?.y, rect?.w, rect?.h, size.w, size.h, kx, ky, limit, t, view?.w]);
 
   const clear = () => {
     mark();
@@ -572,7 +601,9 @@ export function MaskEditor() {
             data-mask-overlay
             /* 사각형을 표식으로도 내놓는다. 조작 테스트가 픽셀을 재지 않고 값을 본다 */
             data-mask-rect={rectNatural && focused ? `${rectNatural.x},${rectNatural.y},${rectNatural.w},${rectNatural.h}` : undefined}
-            style={{ ...layer, cursor: "crosshair" }}
+            data-mask-hover={hover}
+            data-mask-limit={limit ?? undefined}
+            style={{ ...layer, cursor: CURSOR[rect ? hover : "paint"] }}
             onPointerDown={(e) => {
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
               const p = at(e);
@@ -589,9 +620,14 @@ export function MaskEditor() {
               paint(e);
             }}
             onPointerMove={(e) => {
+              const d = drag.current;
+              // 커서 모양은 누르기 전에만 바꾼다. 끄는 동안은 잡은 것의 모양을 그대로 둔다
+              if (!d && !drawing.current && rect) {
+                const h = hitOf(at(e));
+                if (h !== hover) setHover(h);
+              }
               // 붓이 닿을 자리를 미리 보여 준다 (사각형을 끄는 중이면 안 그린다)
               drawCursor(e);
-              const d = drag.current;
               if (d) {
                 const p = at(e);
                 if (d.kind === "move") {
@@ -611,6 +647,12 @@ export function MaskEditor() {
                   w = Math.min(w, cx < ax ? ax : size.w - ax);
                   h = Math.min(h, cy < ay ? ay : size.h - ay);
                   const fit = clampRect({ x: 0, y: 0, w, h }, size.w, size.h);
+                  // ★무엇에 막혔나. `clampRect` 와 같은 64 반올림으로 본다 (다르면 막히기 전부터 알린다)
+                  const r64 = (v: number) => Math.round(v / 64) * 64;
+                  const lim = r64(w) * r64(h) > RECT_MAX_PX ? "max"
+                    : r64(Math.abs(cx - ax)) < MIN_RECT || r64(Math.abs(cy - ay)) < MIN_RECT ? "min"
+                    : null;
+                  if (lim !== limit) setLimit(lim);
                   putRect(clampRect(
                     { ...fit, x: cx < ax ? ax - fit.w : ax, y: cy < ay ? ay - fit.h : ay },
                     size.w, size.h,
@@ -623,10 +665,12 @@ export function MaskEditor() {
             }}
             onPointerUp={() => {
               drag.current = null;
+              setLimit(null);
               if (drawing.current) { drawing.current = false; lastCell.current = null; commit(); }
             }}
             onPointerCancel={() => {
               drag.current = null;
+              setLimit(null);
               drawCursor(null);
               if (drawing.current) { drawing.current = false; lastCell.current = null; commit(); }
             }}

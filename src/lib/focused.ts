@@ -84,9 +84,17 @@ export function defaultRect(iw: number, ih: number): Rect {
   return clampRect({ x: Math.round(iw / 2 - w / 2), y: Math.round(ih / 2 - h / 2), w, h }, iw, ih);
 }
 
-/** 칠할 수 있는 안쪽. 테두리 96px 은 문맥으로만 간다 */
-export function innerRect(r: Rect): Rect {
-  return { x: r.x + SAFE_MARGIN, y: r.y + SAFE_MARGIN, w: r.w - SAFE_MARGIN * 2, h: r.h - SAFE_MARGIN * 2 };
+/** 칠할 수 있는 안쪽. 테두리 96px 은 문맥으로만 간다.
+ *  ★**그림 끝에 닿은 변에는 여백이 없다** (사용자 지적 2026-12-08: *"그림 맨 아래가 선택이
+ *    불가능함"*). 그 너머에는 문맥이 될 그림이 없고, 여백을 두면 그림 끝 96px 은 어디에 사각형을
+ *    놓아도 칠할 수 없다. 공홈은 사각형을 그림 밖으로 여백만큼 내밀게 해서 같은 자리를 칠하게 한다
+ *    (번들 2026-11-25 `maskZoomSelection` 의 이동, 보낼 때 그림 안으로 자른다). */
+export function innerRect(r: Rect, iw: number, ih: number): Rect {
+  const l = r.x <= 0 ? 0 : SAFE_MARGIN;
+  const t = r.y <= 0 ? 0 : SAFE_MARGIN;
+  const rr = r.x + r.w >= iw ? 0 : SAFE_MARGIN;
+  const b = r.y + r.h >= ih ? 0 : SAFE_MARGIN;
+  return { x: r.x + l, y: r.y + t, w: r.w - l - rr, h: r.h - t - b };
 }
 
 /** 이 사각형을 보내면 어떻게 되나. 요청 크기와 확대율 */
@@ -107,7 +115,7 @@ export function wholeRectMask(rect: Rect, iw: number, ih: number): string {
   const x = c.getContext("2d")!;
   x.fillStyle = "black";
   x.fillRect(0, 0, iw, ih);
-  const i = innerRect(rect);
+  const i = innerRect(rect, iw, ih);
   x.fillStyle = "white";
   x.fillRect(i.x, i.y, i.w, i.h);
   return c.toDataURL("image/png").split(",")[1];
