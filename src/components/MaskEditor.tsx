@@ -489,7 +489,10 @@ export function MaskEditor() {
       data-mask-editor
       style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "var(--sp-2)" }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)", padding: "0 var(--sp-4)" }}>
+      {/* ★좁은 창에서는 글자를 찌그러뜨리지 않고 **줄을 바꾼다** (사용자 지적 2026-12-08:
+          「굵기」·취소·적용이 세로로 접혔다). 버튼과 라벨은 줄지 않고, 오른쪽 묶음(알림 줄 +
+          취소·적용)이 통째로 다음 줄로 내려간다 */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--sp-2) var(--sp-3)", padding: "0 var(--sp-4)" }}>
         <span style={{ width: 1, alignSelf: "stretch", background: "var(--line)" }} />
         {(["brush", "eraser"] as const).map((tool) => (
           <button
@@ -506,7 +509,7 @@ export function MaskEditor() {
             {tool === "brush" ? Icon.brush : Icon.eraser}
           </button>
         ))}
-        <label style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", fontSize: "var(--text-2xs)" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: "var(--sp-2)", fontSize: "var(--text-2xs)", flexShrink: 0, whiteSpace: "nowrap" }}>
           <span style={{ color: "var(--ink-faint)" }}>{t("imgIn.brushSize")}</span>
           <input type="range" data-mask-brush min={5} max={100} value={brush} style={{ width: 84 }}
                  onChange={(e) => setBrush(Number(e.target.value))} />
@@ -527,9 +530,9 @@ export function MaskEditor() {
         <button data-mask-clear onClick={clear} style={btn} data-tip={t("imgIn.maskClear")}>{Icon.trash}</button>
         <button data-mask-invert onClick={invert} style={btn} data-tip={t("imgIn.maskInvert")}>{Icon.refresh}</button>
 
-        <span style={{ flex: 1 }} />
+        <div style={{ flex: "1 1 280px", minWidth: 0, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "var(--sp-3)" }}>
         {/* 지금 무엇이 나가는지 한 줄. 칠한 것이 없으면 사각형 안쪽 전체다 */}
-        <span data-mask-report style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
+        <span data-mask-report style={{ flex: "1 1 auto", minWidth: 0, textAlign: "right", fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
           {plan
             ? count
               ? t("focus.willSend", { w: plan.req.width, h: plan.req.height, s: plan.scale.toFixed(1) })
@@ -570,6 +573,7 @@ export function MaskEditor() {
         >
           {t("imgIn.maskApply")}
         </button>
+        </div>
       </div>
 
       <div
@@ -695,4 +699,6 @@ const btn: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   gap: "var(--sp-2)",
+  flexShrink: 0,
+  whiteSpace: "nowrap",
 };
