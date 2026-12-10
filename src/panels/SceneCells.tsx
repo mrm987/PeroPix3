@@ -5,6 +5,7 @@ import { Dropdown, type DropdownOption } from "../components/Dropdown";
 import { slotBlock, slotBlocksOf } from "../lib/blocks";
 import { blocksAt, columnsOf, freeDests, lineTarget, lineZone, type CellBlocks, type LineDef, type LineSet } from "../lib/sceneLines";
 import { observeSize, useWin } from "../lib/floatWin";
+import { LINE_H } from "../store/ui";
 import { Icon } from "../components/Icon";
 import { CharNo } from "./CharPositioner";
 import { useI18n } from "../i18n";
@@ -13,8 +14,6 @@ import { useI18n } from "../i18n";
 export const SCENE_W = 92;
 /** 세로 모드의 씬 칸 높이 — 이름 줄과 버튼 줄. ★줄 이름 칸과 높이가 맞아야 하므로 고정이다 */
 export const VERT_NAME_H = 50;
-/** 세로 모드에서 접힌 줄 하나의 높이 — 칩 두 줄 (칩 23 · 틈 4 · 입력칸 여백 8) */
-export const LINE_H = 60;
 /** 가로 모드의 줄 머리 높이 (줄을 나눈 카드만) */
 export const LINE_HEAD_H = 26;
 
@@ -250,6 +249,8 @@ export function SceneCells(p: {
   widthOf?: (dest: string) => number;
   /** 세로 모드 — 줄마다 접힌 높이 (펼친 씬이 잰 높이에 맞춘 것) */
   heights?: number[];
+  /** 세로 모드 — 그 줄에 사용자가 정한 높이. 펼친 씬은 글이 짧아도 이만큼은 된다 */
+  heightOf?: (dest: string) => number;
   /** 펼쳐 있나 — 접혀 있으면 넘치는 칩을 자르고 `+n` */
   expanded: boolean;
   /** 이 줄의 글 상자를 바로 연다 (`""` 는 첫 줄) */
@@ -261,8 +262,8 @@ export function SceneCells(p: {
   list?: ListOpts;
   /** 세로 모드에서 펼친 씬의 칸 높이 */
   onLineHs?: (hs: number[] | null) => void;
-  /** 칸마다 덧붙이는 것 (가로 모드의 폭 손잡이) */
-  extra?: (col: LineDef) => React.ReactNode;
+  /** 칸마다 덧붙이는 것 (크기 손잡이) */
+  extra?: (col: LineDef, k: number) => React.ReactNode;
   /** 칸 왼쪽에 세우는 줄 이름 (덱의 씬 카드 편집기 — 줄 이름 칸이 따로 없다) */
   label?: (col: LineDef) => React.ReactNode;
 }) {
@@ -309,7 +310,7 @@ export function SceneCells(p: {
               minWidth: 0,
               padding: 2,
               ...(p.vert
-                ? { borderTop: "1px solid var(--line-soft)", ...(p.expanded ? { minHeight: LINE_H } : { height: h }) }
+                ? { borderTop: "1px solid var(--line-soft)", ...(p.expanded ? { minHeight: p.heightOf?.(col.dest) ?? LINE_H } : { height: h }) }
                 : { width: p.widthOf?.(col.dest) ?? 200, flexShrink: 0, borderLeft: "1px solid var(--line-soft)" }),
             }}
           >
@@ -332,7 +333,7 @@ export function SceneCells(p: {
               libZone={lineZone(p.zone, col.id)}
               autoEdit={p.typingLine === col.id}
             />
-            {p.extra?.(col)}
+            {p.extra?.(col, k)}
           </div>
         );
       })}

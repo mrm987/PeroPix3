@@ -4,7 +4,7 @@ import { DropLine } from "../components/DropLine";
 import { useGen } from "../store/gen";
 import { usePrompt } from "../store/prompt";
 import { runningPendingId, stepKey, useQueue } from "../store/queue";
-import { isGenerateKey, LANE_MAX, LANE_MIN, laneLineWidth, useUi } from "../store/ui";
+import { isGenerateKey, LANE_MAX, LANE_MIN, laneLineHeight, laneLineWidth, useUi } from "../store/ui";
 import { observeSize, onEveryWindow, useFloat } from "../lib/floatWin";
 import { SplitButton } from "../app/FloatWindow";
 import { allCells, useWs, takesOfScene, type Rec, type SceneCard, type Slot } from "../store/workspace";
@@ -17,7 +17,7 @@ import { imgUrl, recVer, thumbUrlOf } from "../lib/imgUrl";
 import { Icon } from "../components/Icon";
 import { Ratio, RATIO_LANDSCAPE, RATIO_PORTRAIT } from "../components/Ratio";
 import { kindColor } from "../cards/kindColor";
-import { LineChecklist, LineHead, LINE_H, LINE_HEAD_H, SceneCells, SCENE_W, VERT_NAME_H } from "./SceneCells";
+import { LineChecklist, LineHead, LINE_HEAD_H, SceneCells, SCENE_W, VERT_NAME_H } from "./SceneCells";
 import { addLineDef, columnsOf, dropLineDef, type LineDef } from "../lib/sceneLines";
 import { pushUndo } from "../lib/undo";
 import { DropVeil } from "../cards/DropVeil";
@@ -75,25 +75,25 @@ export function SceneLane() {
    *
    *  ★세로용 컴포넌트를 따로 만들지 않는다 — 같은 것에 **축만 넘긴다**(`vert`). 두 벌이면
    *    고칠 때마다 맞춰야 하고, 한쪽만 고쳐진 채로 남는다.
-   *  ★크기는 **모드마다 따로 기억한다** (`laneLineW` 가로 모드의 줄마다 폭 · `laneColW` 세로 모드의 기둥 폭) — 한 값을
+   *  ★크기는 **모드마다 따로 기억한다** (`laneLineW` 가로 모드의 줄마다 폭 · `laneLineH` 세로 모드의 줄마다 높이) — 한 값을
    *    나눠 쓰면 한쪽에서 끈 것이 다른 쪽을 엉뚱하게 두껍게 만든다.
    *  ★★씬 영역은 **표**다 (사용자 결정 2026-11-11, 시안 `docs/scene-lines-mockup3.html`): 가로 모드는 씬 = 행 · 줄 = 열이고
    *    그림이 오른쪽으로 이어진다. 세로 모드는 씬 = 열 · 줄 = 행이고 그림이 아래로 쌓인다. 줄 구성은 카드가 정한다 (`lib/sceneLines`).
-   *  ★세로 모드의 줄 높이는 고정이다 (`LINE_H`). 끄는 것은 기둥 폭이다 (사용자 지시 2026-11-10: 아래가 아니라 옆으로) */
+   *  ★세로 모드에서 끄는 것은 줄 높이다 (사용자 지시 2026-12-11: 옆이 아니라 아래로). 기둥 폭은 썸네일 폭이다 */
   const vert = laneSide === "right";
   /** 줄마다의 폭 (가로 모드) */
   const lineW = useUi((u) => u.laneLineW);
+  /** 줄마다의 높이 (세로 모드) */
+  const lineH = useUi((u) => u.laneLineH);
   /** ★프롬프트를 접었나 (사용자 지시 2026-11-11) — 접으면 씬 이름과 그림만 남는다 */
   const fold = useUi((u) => u.lanePromptFold);
   /** 씬 머리의 **그 축 크기** — 아래 모드면 폭(씬 칸 + 줄 칸 + 경계선), 세로 모드면 높이(씬 칸 + 줄 칸 + 경계선). 카드마다 줄이 달라 카드마다 잰다 */
   const headOf = (k: { dest?: string; lines?: LineDef[] }): number => {
     const cols = fold ? [] : columnsOf(k);
     return vert
-      ? VERT_NAME_H + cols.length * LINE_H + 1
+      ? VERT_NAME_H + cols.reduce((n, c) => n + laneLineHeight(lineH, c.dest), 0) + 1
       : SCENE_W + cols.reduce((n, c) => n + laneLineWidth(lineW, c.dest), 0) + 1;
   };
-  /** 세로 모드의 씬 기둥 폭 — 머리 오른쪽 가장자리를 끌어 넓힌다 (`useUi.laneColW`). 썸네일보다 좁아지지 않는다 */
-  const colw = useUi((u) => u.laneColW);
   /** 전역 키 임자는 한 번만 매다므로(`window`) 축은 ref 로 읽는다 */
   const vertRef = useRef(vert);
   vertRef.current = vert;
@@ -252,7 +252,7 @@ export function SceneLane() {
       //   여기서 잡으면 그림을 끄는 동안 줄이 함께 밀린다 (사용자 지적 2026-08-18).
       //   ★이 리스너는 **네이티브**라 React 핸들러의 `stopPropagation` 으로는 못 막는다
       //     (네이티브 전파가 React 의 합성 이벤트보다 먼저 지나간다). 여기서 걸러야 한다.
-      // ★세로 모드의 기둥 폭 손잡이도 줄 안에 있다 — 여기서 잡으면 폭 끌기가 줄 스크롤로 샌다
+      // ★크기 손잡이도 줄 안에 있다 — 여기서 잡으면 크기 끌기가 줄 스크롤로 샌다
       if (t.closest("[data-scene-head], [data-card-grip], [data-take], [data-head-grip], input, textarea, select, [contenteditable='true']")) return;
       from = { x: e.clientX, y: e.clientY, sx: el.scrollLeft, sy: el.scrollTop };
       moved = false;
@@ -1002,7 +1002,6 @@ export function SceneLane() {
               <DropLine on={lane.drop?.kind === "card" && lane.drop.index === ci} vert={vert} />
               <CardGroup
                 vert={vert}
-                colw={colw}
                 chars={chars}
                 card={card}
                 groupId={tab.id}
@@ -1035,6 +1034,7 @@ export function SceneLane() {
                 headw={headOf(card)}
                 fold={fold}
                 lineW={(d) => laneLineWidth(lineW, d)}
+                lineH={(d) => laneLineHeight(lineH, d)}
                 typingLine={typingLine}
                 base={base}
                 ws={ws}
@@ -1304,10 +1304,10 @@ type GroupProps = {
   fold: boolean;
   /** 가로 모드에서 그 줄의 폭 (`useUi.laneLineW`) */
   lineW: (dest: string) => number;
+  /** 세로 모드에서 그 줄의 높이 (`useUi.laneLineH`) */
+  lineH: (dest: string) => number;
   /** 바로 칠 줄 — `typingId` 의 씬에서 (`""` 는 첫 줄) */
   typingLine: string;
-  /** 세로 모드의 기둥 폭 (`useUi.laneColW`) — 썸네일 폭보다 좁으면 썸네일 폭이다 */
-  colw: number;
   card: SceneCard;
   /** 이 카드가 든 탭 — 머리에 건 그림을 어디에 적을지 (`askThumb`) */
   groupId: string;
@@ -1376,12 +1376,17 @@ const BANNER_ROW_W = 293;
 /** 카드 줄 앞의 여백 — 카드가 왼쪽 벽에 붙지 않게 (가로 모드). 머리 폭 손잡이가 이 값으로 경계선을 찾는다 */
 const LANE_LEAD = 8;
 
-/** ★★크기 손잡이 (사용자 지시 2026-11-10: 커서를 올리면 선 강조). 잡히는 넓이는 7px 이고, 커서를 올리거나 끄는 동안
- *  **경계선 자리**에 강조색 선이 선다. 화면 기준 `left` 는 경계선 픽셀이다 (손잡이는 그 좌우 3px 씩 더 잡는다).
- *  `from` 은 끌기 시작할 때의 크기, `onSize` 는 끄는 동안 새 크기 — 손을 떼면 화면 배치를 저장한다 */
-function SizeGrip(p: { mark: string; left?: number; right?: number; from: () => number; onSize: (n: number) => void; z?: number }) {
+/** 세로 모드에서 아무리 긴 머리라도 남겨 두는 그림 쪽의 높이 — 머리 아래쪽 경계(크기 손잡이)가 화면 밖에 갇히지 않게 */
+const HEAD_ROOM = 48;
+
+/** ★★줄 하나의 크기 손잡이 (사용자 지시 2026-11-10: 커서를 올리면 선 강조). 잡히는 넓이는 7px 이고, 커서를 올리거나 끄는 동안
+ *  **경계선 자리**에 강조색 선이 선다. 가로 모드는 칸의 오른쪽 경계선(폭), 세로 모드는 아래 경계선(높이)이다.
+ *  크기는 넣을 곳마다 하나라 카드가 달라도 같은 줄은 같이 움직인다 (`useUi.laneLineW` · `laneLineH`).
+ *  ★경계선은 다음 칸의 테두리(또는 머리의 테두리)라 칸 밖 첫 픽셀이다. 손잡이의 가운데가 그 픽셀이 되게 4px 밖으로 뺀다.
+ *  `size` 는 지금 보이는 크기다 — 끌기 시작할 때의 값을 기준으로 움직이고, 손을 떼면 화면 배치를 저장한다 */
+function LineGrip({ dest, size, vert }: { dest: string; size: number; vert?: boolean }) {
   const [hot, setHot] = useState(false);
-  const drag = useRef<{ x: number; w: number } | null>(null);
+  const drag = useRef<{ at: number; size: number } | null>(null);
   const end = (e: React.PointerEvent) => {
     drag.current = null;
     useUi.getState().commitLayout();
@@ -1389,42 +1394,39 @@ function SizeGrip(p: { mark: string; left?: number; right?: number; from: () => 
   };
   return (
     <div
-      data-head-grip={p.mark}
+      data-head-grip={`line-${dest}`}
       onPointerEnter={() => setHot(true)}
       onPointerLeave={() => { if (!drag.current) setHot(false); }}
       onPointerDown={(e) => {
         e.stopPropagation();
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, w: p.from() };
+        drag.current = { at: vert ? e.clientY : e.clientX, size };
       }}
       onPointerMove={(e) => {
         const g = drag.current;
-        if (g) p.onSize(g.w + (e.clientX - g.x));
+        if (!g) return;
+        const ui = useUi.getState();
+        const n = g.size + ((vert ? e.clientY : e.clientX) - g.at);
+        if (vert) ui.setLaneLineH(dest, n);
+        else ui.setLaneLineW(dest, n);
       }}
       onPointerUp={end}
       onPointerCancel={end}
       onClick={(e) => e.stopPropagation()}
       style={{
         position: "absolute",
-        top: 0,
-        bottom: 0,
-        width: 7,
-        zIndex: p.z ?? 6,
-        cursor: "col-resize",
-        ...(p.left !== undefined ? { left: p.left - 3 } : { right: (p.right ?? 0) - 3 }),
+        zIndex: 6,
+        ...(vert
+          ? { left: 0, right: 0, bottom: -4, height: 7, cursor: "row-resize" }
+          : { top: 0, bottom: 0, right: -4, width: 7, cursor: "col-resize" }),
       }}
     >
       <span
         data-head-grip-line={hot ? "on" : undefined}
-        style={{ position: "absolute", top: 0, bottom: 0, left: 2, width: 3, borderRadius: 2, background: hot ? "var(--accent)" : "transparent", transition: "background 0.12s", pointerEvents: "none" }}
+        style={{ position: "absolute", ...(vert ? { left: 0, right: 0, top: 2, height: 3 } : { top: 0, bottom: 0, left: 2, width: 3 }), borderRadius: 2, background: hot ? "var(--accent)" : "transparent", transition: "background 0.12s", pointerEvents: "none" }}
       />
     </div>
   );
-}
-/** 가로 모드에서 줄 하나의 폭 손잡이 — 그 칸의 오른쪽 경계선이다. 폭은 넣을 곳마다 하나라 카드가 달라도 같은 줄은 같이 움직인다 (`useUi.laneLineW`).
- *  ★경계선은 다음 칸의 왼쪽 테두리(또는 머리의 오른쪽 테두리)라 칸 밖 첫 픽셀이다 — `right: -1` 이 그 픽셀의 가운데다 */
-function LineGrip({ dest, w }: { dest: string; w: number }) {
-  return <SizeGrip mark={`line-${dest}`} right={-1} from={() => w} onSize={(n) => useUi.getState().setLaneLineW(dest, n)} />;
 }
 /** 재기 전에도 썸네일을 부르는 줄 수 — 맨 위가 한 박자 비어 보이지 않게 (`SceneRow` 의 ★★주) */
 const EAGER_ROWS = 4;
@@ -1485,7 +1487,11 @@ function CardGroup(p: GroupProps) {
   const rowW = Math.min(BANNER_ROW_W, bannerW);
   /** ★세로 모드에서 펼친 씬의 줄 높이 — 줄 이름 칸과 다른 씬의 칸이 이 높이에 맞춘다 (`SceneCells` 의 `onLineHs`) */
   const [vhs, setVhs] = useState<number[] | null>(null);
-  const heights = cols.map((_, k) => Math.max(LINE_H, vhs?.[k] ?? 0));
+  const heights = cols.map((c, k) => Math.max(p.lineH(c.dest), vhs?.[k] ?? 0));
+  /** ★세로 모드의 머리(sticky)가 붙는 자리. 머리가 보이는 높이를 넘으면 위로 그만큼 밀려 올라간 뒤에 붙는다 —
+   *  0 에 붙이면 머리 아래쪽 경계(크기 손잡이)와 그림이 화면 밖에 갇혀 높이를 되돌릴 수 없다 */
+  const headH = VERT_NAME_H + (p.fold ? 0 : heights.reduce((n, h) => n + h, 0)) + 1;
+  const stickTop = p.view.w ? Math.min(0, p.view.w - headH - HEAD_ROOM) : 0;
   const headDrop = useDropZone({
     id: `scene-card-thumb-${p.card.id}`,
     kind: "image",
@@ -1855,7 +1861,7 @@ function CardGroup(p: GroupProps) {
                 style={{ position: "relative", width: p.lineW(col.dest), flexShrink: 0, minWidth: 0, display: "flex", alignItems: "center", padding: "0 2px", borderLeft: "1px solid var(--line-soft)" }}
               >
                 <LineHead set={p.card} col={col} chars={p.chars} onRetarget={(d) => retarget(col, d)} onRemove={() => removeLine(col)} />
-                <LineGrip dest={col.dest} w={p.lineW(col.dest)} />
+                <LineGrip dest={col.dest} size={p.lineW(col.dest)} />
               </div>
             ))}
           </div>
@@ -1873,13 +1879,14 @@ function CardGroup(p: GroupProps) {
             펼친 씬이 글만큼 자라면 그 높이를 받아 함께 자란다 (`vhs`). 씬 머리처럼 위에 붙는다(sticky) */}
         {showHeads && p.vert && (
           <div data-line-heads={p.card.id} style={{ flexShrink: 0, width: SCENE_W, borderRight: "1px solid var(--line)", background: "var(--panel)" }}>
-            <div style={{ position: "sticky", top: 0, zIndex: 3, background: "var(--panel)", borderBottom: "1px solid var(--line)" }}>
+            <div style={{ position: "sticky", top: stickTop, zIndex: 3, background: "var(--panel)", borderBottom: "1px solid var(--line)" }}>
               <div style={{ height: VERT_NAME_H, display: "flex", alignItems: "center", padding: "0 var(--sp-3)", fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
                 {t("scenes.lineCol")}
               </div>
               {cols.map((col, k) => (
-                <div key={col.id || "main"} style={{ height: heights[k], display: "flex", alignItems: "flex-start", padding: "5px 2px", borderTop: "1px solid var(--line-soft)", minWidth: 0 }}>
+                <div key={col.id || "main"} style={{ position: "relative", height: heights[k], display: "flex", alignItems: "flex-start", padding: "5px 2px", borderTop: "1px solid var(--line-soft)", minWidth: 0 }}>
                   <LineHead set={p.card} col={col} chars={p.chars} onRetarget={(d) => retarget(col, d)} onRemove={() => removeLine(col)} />
+                  <LineGrip dest={col.dest} size={heights[k]} vert />
                 </div>
               ))}
             </div>
@@ -1888,7 +1895,7 @@ function CardGroup(p: GroupProps) {
         {p.card.cells.map((c, i) => (
           <Fragment key={c.id}>
             <DropLine on={sceneAt === i} vert={p.vert} />
-            <SceneRow {...p} cell={c} index={i} grip={p.gripOf("scene", c.id)} heights={heights} onLineHs={setVhs} />
+            <SceneRow {...p} cell={c} index={i} grip={p.gripOf("scene", c.id)} heights={heights} stickTop={stickTop} onLineHs={setVhs} />
           </Fragment>
         ))}
         {/* 이 카드의 **끝**에 놓을 때 — ★★자리는 **마지막 씬 바로 뒤**이지 「씬 추가」 뒤가
@@ -1917,6 +1924,8 @@ function SceneRow(
     grip: ReturnType<ReturnType<typeof useLaneReorder>["gripProps"]>;
     /** 세로 모드 — 줄마다의 높이 (카드가 맞춘 것) */
     heights: number[];
+    /** 세로 모드 — 머리가 붙는 자리 (`CardGroup` 의 `stickTop`) */
+    stickTop: number;
     /** 세로 모드에서 펼친 씬이 잰 줄 높이를 카드에 알린다 */
     onLineHs: (hs: number[] | null) => void;
   },
@@ -2059,9 +2068,8 @@ function SceneRow(
               flexDirection: "column" as const,
               flexShrink: 0,
               /* ★★세로 모드에서는 펼쳐도 폭이 그대로다 (사용자 지적 2026-08-28) — 편집기는 기둥 안에서 아래로 흐른다.
-                 ★기둥 폭은 끌어서 넓힌다 (`laneColW`) — 썸네일보다 좁아지지는 않는다.
-                 ★프롬프트를 접으면 썸네일 폭이다 (사용자 지시 2026-11-11: 이름과 그림만) */
-              width: p.fold ? p.w + 12 : Math.max(p.w + 12, p.colw),
+                 ★기둥 폭은 썸네일 폭이다. 끄는 것은 높이다 (사용자 지시 2026-12-11) */
+              width: p.w + 12,
               borderRight: "1px solid var(--line-soft)",
               position: "relative" as const,
             }
@@ -2073,12 +2081,6 @@ function SceneRow(
         opacity: p.dragId === c.id ? 0.4 : c.locked ? 0.62 : 1,
       }}
     >
-      {/* ★★세로 모드의 크기 손잡이는 **기둥 오른쪽 경계선**이다 (사용자 지시 2026-11-10: 아래로가 아니라 옆으로 늘린다).
-          경계선은 기둥의 마지막 픽셀이다 (`borderRight`). ★절대 배치의 `right` 는 테두리 **안쪽**에서 재므로 -1 이다.
-          머리(sticky)보다 위에 선다. 프롬프트를 접으면 폭이 썸네일에 묶여 손잡이가 없다 */}
-      {p.vert && !p.fold && (
-        <SizeGrip mark="row" right={-1} z={4} from={() => Math.max(p.w + 12, p.colw)} onSize={(n) => useUi.getState().setLaneColW(n)} />
-      )}
       <div
         data-scene-head
         style={{
@@ -2089,7 +2091,7 @@ function SceneRow(
           flexDirection: p.vert ? "column" : "row",
           alignItems: "stretch",
           // ★머리는 시작 쪽에 붙는다 — 아래 모드면 왼쪽, 세로 모드면 위
-          ...(p.vert ? { top: 0, borderBottom: "1px solid var(--line)" } : { left: 0, borderRight: "1px solid var(--line)" }),
+          ...(p.vert ? { top: p.stickTop, borderBottom: "1px solid var(--line)" } : { left: 0, borderRight: "1px solid var(--line)" }),
           /* ★★**강조는 「고른 씬」이 아니라 「지금 치고 있는 칸」이다** (사용자 지시 2026-08-28) —
              그림을 고르면 초점이 그 씬으로 오는데, 그것까지 강조하면 「입력칸이 열렸다」와 「그 씬을 보고 있다」가 같은 모습이 된다. */
           background: expanded ? "var(--accent-bg)" : "var(--surface)",
@@ -2156,12 +2158,13 @@ function SceneRow(
               vert={p.vert}
               widthOf={p.lineW}
               heights={p.heights}
+              heightOf={p.lineH}
               expanded={expanded}
               typingLine={p.typingId === c.id ? p.typingLine : null}
               onTab={(line, dir) => p.onStepField(c.id, dir, "text", line)}
               onNext={(line) => p.onStepField(c.id, 1, "text", line, true)}
               onLineHs={p.vert ? p.onLineHs : undefined}
-              extra={p.vert ? undefined : (col) => <LineGrip dest={col.dest} w={p.lineW(col.dest)} />}
+              extra={(col, k) => <LineGrip dest={col.dest} size={p.vert ? p.heights[k] : p.lineW(col.dest)} vert={p.vert} />}
               list={{
                 bg: expanded ? "var(--accent-bg)" : "var(--surface)",
                 /* 칩을 눌러 글 상자가 열렸다 — 그 자리를 내준다 (`clamp` 해제) */

@@ -98,6 +98,7 @@ export function Canvas() {
 function SceneStage() {
   const { laneHeight, setLaneHeight, laneWidth, setLaneWidth, laneSide } = useUi();
   const grip = useRef<HTMLDivElement>(null);
+  const laneBox = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const side = laneSide === "right";
   /** 앱 밖 창으로 분리했나 — 분리한 쪽은 그 창으로 보내는 줄만 남고, 남은 쪽이 가운데를 전부 쓴다 (`lib/floatWin`) */
@@ -110,7 +111,8 @@ function SceneStage() {
     dragging.current = true;
     if (grip.current) grip.current.style.background = "var(--accent)";
     const p0 = side ? e.clientX : e.clientY;
-    const s0 = side ? laneWidth : laneHeight;
+    // ★세로 모드의 씬은 자리가 모자라면 정해 둔 폭보다 좁게 그려진다 (아래 `lane`) — **보이는 폭**에서 시작해야 끄는 만큼 움직인다
+    const s0 = side ? (laneBox.current?.offsetWidth ?? laneWidth) : laneHeight;
     // 씬은 오른쪽·아래에 있으므로 **거슬러 끌면 커진다**
     const move = (ev: PointerEvent) =>
       side ? setLaneWidth(s0 + (p0 - ev.clientX)) : setLaneHeight(s0 + (p0 - ev.clientY));
@@ -162,14 +164,17 @@ function SceneStage() {
     />
   );
 
+  /* ★★**세로 모드의 씬은 자리가 모자라면 줄어든다** (`flexShrink: 1`, 사용자 지적 2026-12-11: 씬을 넓혀 미리보기가
+       안 보이게 되면 되돌릴 수 없었다). 정해 둔 폭을 지키면 손잡이가 왼쪽 끝까지 밀려 좌 패널의 폭 손잡이 **밑에** 깔렸다.
+       왼쪽 칸이 한 뼘(`minWidth`)을 늘 지켜, 미리보기가 안 보여도 손잡이는 그 패널과 떨어져 있다. */
   const lane = (
     <div
+      ref={laneBox}
       style={{
-        flexShrink: 0,
         display: "flex",
         minHeight: 0,
         minWidth: 0,
-        ...(side ? { width: laneWidth } : { height: laneHeight }),
+        ...(side ? { flexShrink: 1, width: laneWidth } : { flexShrink: 0, height: laneHeight }),
       }}
     >
       <SceneLane />
@@ -200,8 +205,8 @@ function SceneStage() {
   if (side)
     return (
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "row" }}>
-        {/* 왼쪽 — 큰 그림과 그 아래 한 줄 */}
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        {/* 왼쪽 — 큰 그림과 그 아래 한 줄. ★한 뼘은 씬이 못 가져간다 (`lane` 의 ★★주) — 안쪽 여백과 같은 값이라, 넘치는 것을 자르면 그때는 아무것도 안 보인다 */}
+        <div style={{ flex: 1, minWidth: "var(--sp-4)", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
           <ScenePreview />
           <SceneActions />
         </div>
