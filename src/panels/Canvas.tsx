@@ -82,6 +82,10 @@ export function Canvas() {
   );
 }
 
+/** 씬을 아무리 넓혀도 큰 그림 쪽에 남기는 크기 — 세로 모드는 폭, 아래 모드는 높이 (사용자 지시 2026-12-11: 안 보이게는 하지 않는다).
+ *  가운데 칸이 아주 좁으면 절반까지만 지킨다. 그 아래로는 씬이 설 자리가 없어진다 */
+const PREVIEW_MIN = "min(200px, 50%)";
+
 /** 씬 무대 — **고른 한 장**과 **씬 칸**을 함께 놓는다.
  *
  *  ★★놓는 방향이 둘이다 (사용자 지시 2026-08-22, `useUi.laneSide`):
@@ -111,8 +115,8 @@ function SceneStage() {
     dragging.current = true;
     if (grip.current) grip.current.style.background = "var(--accent)";
     const p0 = side ? e.clientX : e.clientY;
-    // ★세로 모드의 씬은 자리가 모자라면 정해 둔 폭보다 좁게 그려진다 (아래 `lane`) — **보이는 폭**에서 시작해야 끄는 만큼 움직인다
-    const s0 = side ? (laneBox.current?.offsetWidth ?? laneWidth) : laneHeight;
+    // ★씬은 자리가 모자라면 정해 둔 크기보다 작게 그려진다 (아래 `lane`) — **보이는 크기**에서 시작해야 끄는 만큼 움직인다
+    const s0 = side ? (laneBox.current?.offsetWidth ?? laneWidth) : (laneBox.current?.offsetHeight ?? laneHeight);
     // 씬은 오른쪽·아래에 있으므로 **거슬러 끌면 커진다**
     const move = (ev: PointerEvent) =>
       side ? setLaneWidth(s0 + (p0 - ev.clientX)) : setLaneHeight(s0 + (p0 - ev.clientY));
@@ -164,9 +168,9 @@ function SceneStage() {
     />
   );
 
-  /* ★★**세로 모드의 씬은 자리가 모자라면 줄어든다** (`flexShrink: 1`, 사용자 지적 2026-12-11: 씬을 넓혀 미리보기가
-       안 보이게 되면 되돌릴 수 없었다). 정해 둔 폭을 지키면 손잡이가 왼쪽 끝까지 밀려 좌 패널의 폭 손잡이 **밑에** 깔렸다.
-       왼쪽 칸이 한 뼘(`minWidth`)을 늘 지켜, 미리보기가 안 보여도 손잡이는 그 패널과 떨어져 있다. */
+  /* ★★**씬은 자리가 모자라면 줄어든다** (`flexShrink: 1`, 사용자 지적 2026-12-11). 정해 둔 크기를 지키면 세로 모드에서는
+       손잡이가 왼쪽 끝까지 밀려 좌 패널의 폭 손잡이 **밑에** 깔려 되돌릴 수 없었고, 아래 모드에서는 씬의 아래쪽이 화면 밖으로
+       잘렸다. 큰 그림 쪽이 `PREVIEW_MIN` 을 늘 지킨다. */
   const lane = (
     <div
       ref={laneBox}
@@ -174,7 +178,8 @@ function SceneStage() {
         display: "flex",
         minHeight: 0,
         minWidth: 0,
-        ...(side ? { flexShrink: 1, width: laneWidth } : { flexShrink: 0, height: laneHeight }),
+        flexShrink: 1,
+        ...(side ? { width: laneWidth } : { height: laneHeight }),
       }}
     >
       <SceneLane />
@@ -202,23 +207,22 @@ function SceneStage() {
       </div>
     );
 
-  if (side)
-    return (
-      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "row" }}>
-        {/* 왼쪽 — 큰 그림과 그 아래 한 줄. ★한 뼘은 씬이 못 가져간다 (`lane` 의 ★★주) — 안쪽 여백과 같은 값이라, 넘치는 것을 자르면 그때는 아무것도 안 보인다 */}
-        <div style={{ flex: 1, minWidth: "var(--sp-4)", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-          <ScenePreview />
-          <SceneActions />
-        </div>
-        {handle}
-        {lane}
-      </div>
-    );
-
   return (
-    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <ScenePreview />
-      <SceneActions />
+    // ★`key` — 방향을 바꾸면 새로 매단다. 씬이 고른 장까지 다시 굴러간다
+    <div key={laneSide} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: side ? "row" : "column" }}>
+      {/* 큰 그림과 그 아래 한 줄 */}
+      <div
+        style={{
+          flex: 1,
+          ...(side ? { minWidth: PREVIEW_MIN, minHeight: 0 } : { minHeight: PREVIEW_MIN, minWidth: 0 }),
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <ScenePreview />
+        <SceneActions />
+      </div>
       {handle}
       {lane}
     </div>
