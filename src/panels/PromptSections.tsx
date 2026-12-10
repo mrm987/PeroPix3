@@ -14,7 +14,7 @@ import {
 import type { DragImage } from "../cards/dragStore";
 import { canEnableChar, modelCaps, toggleCharCapped, toggleGroupCapped, useGen } from "../store/gen";
 import { useUi } from "../store/ui";
-import { dragSourceStyle, useDropZone, useDragSource, useDrag } from "../cards/dragStore";
+import { dragSourceStyle, overDeck, useDropZone, useDragSource, useDrag } from "../cards/dragStore";
 import { flashStyle, useFlashAt } from "../store/ui";
 import { TYPE } from "../styles/type";
 import { applyCard, dropStyleCard } from "../lib/applyCard";
@@ -86,11 +86,13 @@ export function StyleSection({ onThumb }: SectionProps) {
   const thumbView = useThumbView(style.thumb);
 
   /** ★스타일 카드를 끌기 시작하면 **접힌 것을 편다** (사용자 지적 2026-08-19: 둘 다 접혀
-   *  있으면 아예 못 넣었다). 캐릭터 섹션과 같은 규칙 — 놓을 자리가 보여야 놓는다. */
+   *  있으면 아예 못 넣었다). 캐릭터 섹션과 같은 규칙 — 놓을 자리가 보여야 놓는다.
+   *  ★카드가 **덱을 벗어난 뒤에** 편다 (`overDeck`) — 덱 안에서 차례만 바꾸는데 펴지면 안 된다. */
+  const left = useDrag((s) => !overDeck(s));
   useEffect(() => {
-    if (active && folded["base"]) toggleFold("base");
+    if (active && left && folded["base"]) toggleFold("base");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [active, left]);
 
   // ★뺀 상태 — 캐릭터가 없을 때와 **같은 모양의 추가 단추**다 (`PromptPanel` 의 「캐릭터 추가」)
   // ★★**이 자리도 카드를 받는다** (사용자 지적 2026-08-20: 카드가 없으면 스타일 카드를
@@ -262,11 +264,13 @@ export function CharSection({
 
   /** ★★캐릭터 카드를 끌기 시작하면 **접힌 것을 편다** (사용자 지시 2026-08-19).
    *  접으면 배너만 남고, 놓는 자리(위=스택·아래=교체)가 그 안에서 반씩 나뉘어 손톱만 해진다 —
-   *  사실상 못 넣는 상태였다. 편 채로 두는 것이 맞다: 어디에 놓는지가 보여야 한다. */
+   *  사실상 못 넣는 상태였다. 편 채로 두는 것이 맞다: 어디에 놓는지가 보여야 한다.
+   *  ★카드가 **덱을 벗어난 뒤에** 편다 (`overDeck`) — 덱 안에서 차례만 바꾸는데 펴지면 안 된다. */
+  const left = useDrag((s) => !overDeck(s));
   useEffect(() => {
-    if (active && folded[ch.id]) toggleFold(ch.id);
+    if (active && left && folded[ch.id]) toggleFold(ch.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [active, left]);
 
   /* ★★강조 열쇠는 **id 와 이름 둘 다** 본다 — 조수는 사람이 부르는 **이름**으로 자리를
      가리키는데(`edit_style_card`·`edit_character` 가 내는 `at.area`), 화면이 아는 것은 id 다.

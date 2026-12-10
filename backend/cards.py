@@ -8,6 +8,7 @@
       styles/<id>.json
       characters/<id>.json
       posesets/<id>.json
+      order.json            사람이 끌어서 정한 차례 ({종류: [id, …]})
 
 ★그림 바이트는 여기 없다. 카드도 커버도 **공용 고정 썸네일 저장소**(`data/thumbs/<tid>.webp`,
   thumbs.Pins)를 `tid` 로 가리킬 뿐이다. 배너·카드 앞면·덱 커버가 같은 그림을 쓰면
@@ -63,7 +64,27 @@ class Cards:
             except Exception:
                 continue  # 깨진 카드는 건너뛴다 — 나머지를 못 쓰게 만들지 않는다
         out.sort(key=lambda c: c.get("updatedAt", ""), reverse=True)
+        # ★사람이 정한 차례가 있으면 그것을 따른다. 거기 없는 카드(그 뒤에 새로 만든 것)는 맨 앞이다
+        rank = {cid: i for i, cid in enumerate(self._order().get(kind) or [])}
+        out.sort(key=lambda c: rank.get(c.get("id"), -1))
         return out
+
+    # ── 차례 ──────────────────────────────────────────────────
+    # ★카드 파일에 적지 않는다. 한 장을 옮겨도 나머지의 번호가 밀려 전부 다시 써야 하고,
+    #   그러면 안 고친 카드의 `updatedAt` 까지 바뀐다.
+    def _order(self) -> dict:
+        try:
+            d = json.loads((self.root / "order.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}  # 없거나 깨졌으면 최근 고친 차례다
+
+    def set_order(self, kind: str, ids: list[str]) -> None:
+        self._dir(kind)  # 종류 검사
+        p = self.root / "order.json"
+        tmp = p.with_suffix(".tmp")
+        write_synced(tmp, json.dumps({**self._order(), kind: ids}, ensure_ascii=False, indent=2))
+        tmp.replace(p)
 
     def list_all(self) -> dict[str, list[dict]]:
         return {k: self.list(k) for k in KINDS}

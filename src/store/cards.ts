@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, type TrashEntry } from "../lib/backend";
 import type { Block } from "../lib/blocks";
+import { moveTo } from "../lib/moveTo";
 import { splitCells, type LinedCell, type LineDef } from "../lib/sceneLines";
 import type { StyleOpts } from "../lib/styleOpts";
 import { slotBlocks } from "./workspace";
@@ -55,6 +56,8 @@ type S = {
   load: () => Promise<void>;
   save: (kind: CardKind, card: Partial<AnyCard> & { name: string }) => Promise<AnyCard>;
   remove: (kind: CardKind, id: string) => Promise<void>;
+  /** 덱에서 끌어서 차례 바꾸기 — `id` 를 `near` 의 앞이나 뒤로 (사용자 지시 2026-12-10) */
+  reorder: (kind: CardKind, id: string, near: string, after: boolean) => Promise<void>;
 };
 
 
@@ -152,5 +155,26 @@ export const useCards = create<S>((set, get) => ({
         await get().load();
         toast(t("common.restored"));
       });
+  },
+
+  /** ★차례는 **종류마다 하나**다 (폴더로 안 나눈다) — 폴더는 이 목록을 걸러 보일 뿐이라
+   *  한 폴더 안에서 옮겨도 다른 폴더의 차례는 안 바뀐다. */
+  async reorder(kind, id, near, after) {
+    const list = get()[kind] as AnyCard[];
+    const to = list.findIndex((c) => c.id === near);
+    if (to < 0) return;
+    const next = moveTo(list, list.findIndex((c) => c.id === id), after ? to + 1 : to);
+    if (next === list) return;
+    set({ [kind]: next } as unknown as Pick<S, CardKind>);
+    try {
+      await api(`/api/cards/order/${kind}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: next.map((c) => c.id) }),
+      });
+    } catch (e) {
+      toast(String(e), "warn");
+      await get().load().catch(() => {}); // 저장된 차례로 되돌려 보인다
+    }
   },
 }));

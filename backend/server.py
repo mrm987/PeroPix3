@@ -802,6 +802,10 @@ class CardBody(BaseModel):
     card: dict
 
 
+class CardOrderBody(BaseModel):
+    ids: list[str]
+
+
 class BlockItemBody(BaseModel):
     item: dict
 
@@ -1872,6 +1876,15 @@ async def delete_card(kind: str, cid: str):
 @app.post("/api/cards/restore")
 async def restore_card(body: RestoreBody):
     return cards.restore(body.entries)
+
+
+@app.post("/api/cards/order/{kind}")
+async def set_card_order(kind: str, body: CardOrderBody):
+    """덱에서 끌어서 정한 차례 — 그 종류의 카드 id 전부를 차례대로 받는다."""
+    if kind not in KINDS:
+        raise HTTPException(400, f"알 수 없는 카드 종류: {kind}")
+    cards.set_order(kind, body.ids)
+    return {"ok": True}
 
 
 @app.post("/api/cards/thumb/{kind}/{cid}")

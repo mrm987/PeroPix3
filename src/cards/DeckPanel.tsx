@@ -5,6 +5,7 @@ import { useUi, flashStyle, useFlashAt } from "../store/ui";
 import { useI18n } from "../i18n";
 import { useCards, type AnyCard, type CardKind } from "../store/cards";
 import { uniqueName } from "../lib/uniqueName";
+import { slotInRows } from "../lib/useReorder";
 import { useDrag, useDragSource, useDropZone, dragSourceStyle, type DragImage, type SectionThumb } from "./dragStore";
 import { DropVeil } from "./DropVeil";
 import { CardEditor } from "./CardEditor";
@@ -27,6 +28,7 @@ import { useGen } from "../store/gen";
  *  두 방향 다 여기서 된다:
  *    꺼내기  카드를 끌어 프롬프트·씬으로 (`dir: "apply"`)
  *    저장    프롬프트 카드·씬 세트 머리를 끌어 이 줄에 놓으면 덱에 들어간다 (`dir: "save"`)
+ *  꺼내는 끌기를 덱 안에서 놓으면 **차례 바꾸기**이고(`Section` 의 `order`), 폴더에 놓으면 그 폴더로 간다.
  */
 const KINDS: CardKind[] = ["styles", "characters", "posesets"];
 
@@ -77,8 +79,14 @@ export function DeckPanel({
   /** ★★끌고 있는 동안 **덱 전체**가 어둠 위로 올라온다 (사용자 지적 2026-08-20:
    *  "드롭영역 전체가 밝아져야하는데, 개별 카드만 밝아져"). 안쪽 줄만 올리면 탭 줄·폴더 칩이
    *  어두운 채라 「여기가 받는 자리」로 안 읽힌다. 그림 끌기(`image`)도 이 패널이 받는다.
-   *  ★미저장 그림(`imageInput`)은 카드 그림이 못 된다. 그때는 안 올린다 */
-  const spot = useDrag((s) => s.drag?.dir === "save" || s.drag?.kind === "image");
+   *  ★미저장 그림(`imageInput`)은 카드 그림이 못 된다. 그때는 안 올린다
+   *  ★덱의 카드를 끌 때도 올린다 — 덱 안에 놓으면 차례가 바뀌고 폴더로 옮겨진다 */
+  const spot = useDrag(
+    (s) =>
+      s.drag?.dir === "save" ||
+      s.drag?.kind === "image" ||
+      (s.drag?.dir === "apply" && KINDS.includes(s.drag.kind as CardKind)),
+  );
   return (
     <div
       style={{
@@ -229,6 +237,41 @@ function Section({
       else void saveCardWithThumb(kind, { ...card, id: undefined, folder: here }, d.thumb ?? null);
     },
   });
+  /* ★★덱의 카드를 **덱 안에 놓으면 차례가 바뀐다** (사용자 지시 2026-12-10). 끄는 몸짓은 꺼낼 때와 같고
+       (`dir: "apply"`) 어디에 놓느냐만 다르다 — 폴더 탭에 놓으면 옮기기(prio 30), 카드 사이면 차례다.
+     ★존은 카드마다가 아니라 **이 칸 전체 하나**다. 카드마다 두면 카드 사이 틈과 맨 끝 빈 자리에서 안 받는다.
+     ★격자는 줄이 접히므로 자리는 `slotInRows` 로 잰다 (탭 줄과 같은 셈). */
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const orderId = `deck-order-${kind}`;
+  /** 커서 자리에서 끼울 곳 — 제자리면 null (끼움선도 안 긋고 놓아도 그대로다) */
+  const orderAt = (id: string, pos: { x: number; y: number }) => {
+    const grid = gridRef.current;
+    // 폴더 탭 줄은 차례를 안 받는다 — 탭을 빗맞힌 것이 맨 앞으로 옮겨지면 안 된다
+    if (!grid || pos.y < grid.getBoundingClientRect().top) return null;
+    const els = [...grid.querySelectorAll<HTMLElement>("[data-deck-card]")];
+    const slot = slotInRows(els.map((el, i) => ({ i, r: el.getBoundingClientRect() })), pos.x, pos.y);
+    const from = els.findIndex((el) => el.dataset.deckCard === id);
+    if (!slot || from < 0) return null;
+    const to = slot.i + (slot.after ? 1 : 0);
+    if (to === from || to === from + 1) return null;
+    return { id: els[slot.i].dataset.deckCard!, after: slot.after };
+  };
+  const order = useDropZone({
+    id: orderId,
+    kind,
+    prio: 10,
+    clip: view,
+    onDrop: (d) => {
+      const id = d.card?.id;
+      const at = id ? orderAt(id, useDrag.getState().pos) : null;
+      if (id && at) void useCards.getState().reorder(kind, id, at.id, at.after);
+    },
+  });
+  /** 끼움선 자리 (`<카드 id>:before` · `<카드 id>:after`). ★글자로 들어야 자리가 바뀔 때만 다시 그린다 */
+  const mark = useDrag((s) => {
+    const at = s.over === orderId && s.drag?.card ? orderAt(s.drag.card.id, s.pos) : null;
+    return at && `${at.id}:${at.after ? "after" : "before"}`;
+  });
   // ★★그림은 **카드 한 장 한 장**이 받는다 (`PanelCard`), 섹션이 아니다.
   //   예전에는 섹션이 받아 종류당 하나인 「덱 커버」가 됐는데, 그것을 그리던 손패가
   //   화면에서 빠진 뒤로 보여 주는 곳이 없어 **성공하고도 눈에는 아무 일도 없었다.**
@@ -237,7 +280,10 @@ function Section({
 
   return (
     <div
-      ref={save.ref}
+      ref={(el) => {
+        save.ref.current = el;
+        order.ref.current = el;
+      }}
       data-deck-section={kind}
       data-over={over ? "1" : "0"}
       style={{ position: "relative", minHeight: "100%" }}
@@ -315,6 +361,7 @@ function Section({
           )}
         </div>
         <div
+          ref={gridRef}
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(auto-fill, minmax(84px, 1fr))",
@@ -323,16 +370,34 @@ function Section({
           }}
         >
           {cards.map((c) => (
+            // ★끼움선은 카드 **밖**(틈 가운데)에 선다 — 카드는 `overflow: hidden` 이라 안에 두면 잘린다
+            <div key={c.id} style={{ position: "relative" }}>
               <PanelCard
-              key={c.id}
-              kind={kind}
-              card={c}
-              view={view}
-              onDelete={() => remove(kind, c.id)}
-              onDuplicate={() => duplicate(c)}
-              onImageDrop={onImageDrop}
-              onEdit={onEdit}
-            />
+                kind={kind}
+                card={c}
+                view={view}
+                onDelete={() => remove(kind, c.id)}
+                onDuplicate={() => duplicate(c)}
+                onImageDrop={onImageDrop}
+                onEdit={onEdit}
+              />
+              {(mark === `${c.id}:before` || mark === `${c.id}:after`) && (
+                <div
+                  data-drop-line={mark}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    [mark.endsWith(":before") ? "left" : "right"]: "calc(var(--sp-3) / -2 - 1px)",
+                    width: 2,
+                    borderRadius: 1,
+                    background: "var(--accent)",
+                    zIndex: 33,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </div>
           ))}
           {/* ★★**빈 카드를 만들어 편집기를 연다** (사용자 지시 2026-08-20). 지금까지는
               끌어다 놓아야만 카드가 생겨서, 처음부터 손으로 쓰는 길이 없었다.

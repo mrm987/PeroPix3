@@ -172,6 +172,10 @@ function rehit() {
   if (drag) move(raw.x, raw.y);
 }
 
+/** 덱에서 집은 카드가 **아직 덱 위에** 있나 — 차례를 바꾸거나 폴더로 옮기는 중이라 프롬프트 쪽을
+ *  펴지 않는다 (`PromptSections`). 덱의 드롭 존은 id 가 전부 `deck-` 로 시작한다 (`DeckPanel`) */
+export const overDeck = (s: S) => !!s.over?.startsWith("deck-");
+
 /** 드롭 존 등록 — 반환한 ref 를 DOM 요소에 붙인다. */
 export function useDropZone(opts: {
   id: string;
