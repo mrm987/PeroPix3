@@ -96,19 +96,52 @@ export function dedupeByFile(records: Rec[]): Rec[] {
   return out;
 }
 
-export function takesOf(
-  records: Rec[],
-  tab: { id: string; name: string; idOnly?: boolean },
-  cell?: { id: string; name: string } | null,
-): Rec[] {
-  return records.filter((r) => {
-    if (!r.scene_group_id && tab.idOnly) return false;
-    if (r.scene_group_id ? r.scene_group_id !== tab.id : r.scene_group !== tab.name) return false;
-    if (cell === undefined) return true;
-    if (cell === null) return r.cell == null;
-    if (!r.cell_id && tab.idOnly) return false;
-    return r.cell_id ? r.cell_id === cell.id : r.cell === cell.name;
+type TabKey = { id: string; name: string; idOnly?: boolean };
+type CellKey = { id: string; name: string };
+
+/** 그 줄이 이 탭(·슬롯)의 것인가 — **판정은 여기 하나**다. 아래 색인은 후보를 줄일 뿐이다. */
+function belongs(r: Rec, tab: TabKey, cell?: CellKey | null): boolean {
+  if (!r.scene_group_id && tab.idOnly) return false;
+  if (r.scene_group_id ? r.scene_group_id !== tab.id : r.scene_group !== tab.name) return false;
+  if (cell === undefined) return true;
+  if (cell === null) return r.cell == null;
+  if (!r.cell_id && tab.idOnly) return false;
+  return r.cell_id ? r.cell_id === cell.id : r.cell === cell.name;
+}
+
+/* ★★**목록을 한 번만 훑는다** (사용자 지적 2026-12-11: 그림이 아주 많은 워크스페이스에서 켤 때 느리다).
+     씬 줄은 다시 그려질 때마다 씬 하나에 서너 번씩 `takesOf` 를 부르는데(보이는 장 · 정리할 장 · 별표 수 ·
+     고아 판정), 부를 때마다 기록 **전부**를 훑으면 그림 2만 장 · 씬 20개에서 한 번 그리는 데 240만 번 비교했다.
+   ★색인은 배열 하나에 하나다. `records` 는 바뀔 때마다 새 배열이 되므로(`store/workspace`) 배열이 곧 열쇠다.
+     길이도 함께 본다. 제자리에서 늘인 배열이 들어와도 옛 색인을 쓰지 않는다. */
+const INDEXES = new WeakMap<Rec[], { n: number; at: Map<string, number[]> }>();
+
+function indexOf(records: Rec[]): Map<string, number[]> {
+  const had = INDEXES.get(records);
+  if (had && had.n === records.length) return had.at;
+  const at = new Map<string, number[]>();
+  const add = (key: string, i: number) => {
+    const list = at.get(key);
+    if (list) list.push(i);
+    else at.set(key, [i]);
+  };
+  records.forEach((r, i) => {
+    const g = r.scene_group_id ? `i${r.scene_group_id}` : `n${r.scene_group}`;
+    add(g, i);
+    add(`${g}\n${r.cell_id ? `i${r.cell_id}` : `n${r.cell}`}`, i);
   });
+  INDEXES.set(records, { n: records.length, at });
+  return at;
+}
+
+export function takesOf(records: Rec[], tab: TabKey, cell?: CellKey | null): Rec[] {
+  const index = indexOf(records);
+  const groups = [`i${tab.id}`, `n${tab.name}`];
+  const keys = cell ? groups.flatMap((g) => [`${g}\ni${cell.id}`, `${g}\nn${cell.name}`]) : groups;
+  const lists = keys.map((k) => index.get(k)).filter((x): x is number[] => !!x);
+  // ★한 줄은 열쇠 하나에만 든다 — 합쳐도 겹치지 않는다. 차례는 기록에 적힌 차례다
+  const at = lists.length > 1 ? lists.flat().sort((a, b) => a - b) : lists[0] ?? [];
+  return at.map((i) => records[i]).filter((r) => belongs(r, tab, cell));
 }
 
 /** ★이미 경고한 파일 — 렌더마다 부르는 자리라 한 번씩만 남긴다 */

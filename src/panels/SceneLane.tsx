@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { DropLine } from "../components/DropLine";
 import { useGen } from "../store/gen";
@@ -205,8 +205,12 @@ export function SceneLane() {
     },
   });
 
-  // 스크롤·크기가 바뀌면 보이는 구간을 다시 잰다 (rAF 로 한 번만)
-  useEffect(() => {
+  /* 스크롤·크기가 바뀌면 보이는 구간을 다시 잰다 (rAF 로 한 번만).
+     ★★처음 한 번은 **화면에 그려지기 전에** 잰다 (`useLayoutEffect`, 사용자 지적 2026-12-11: *"보이는 이미지보다
+       더 많이 로드하는 거 같음"*). 그린 다음에 재면 그 한 프레임이 폭을 몰라 씬마다 앞 24장을 통째로 불렀다
+       (실측: 보이는 것 15장에 요청 96건). */
+  const isSet = tab?.kind === "sceneGroup";   // ★이 줄은 씬 그룹일 때만 그려진다 — 나중에 그려지면 그때 건다
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     let raf = 0;
@@ -226,7 +230,7 @@ export function SceneLane() {
       ro.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [vert]);
+  }, [vert, isSet]);
 
   /** ★슬롯 자리를 잡아 **좌우로 끈다** (사용자 지시 2026-08-14).
    *
@@ -1428,8 +1432,6 @@ function LineGrip({ dest, size, vert }: { dest: string; size: number; vert?: boo
     </div>
   );
 }
-/** 재기 전에도 썸네일을 부르는 줄 수 — 맨 위가 한 박자 비어 보이지 않게 (`SceneRow` 의 ★★주) */
-const EAGER_ROWS = 4;
 /** ★자르지 않고 **끝만 부드럽게 뺀다** — 잘라 두면 줄 가운데서 뚝 끊긴 것처럼 보인다 */
 const HEAD_FADE = "linear-gradient(90deg, #000 0 72%, transparent 100%)";
 /** 세로 띠의 같은 빠짐 — 위에서 아래로 */
@@ -1950,12 +1952,11 @@ function SceneRow(
   const from = p.view.w
     ? Math.max(0, Math.floor((p.view.x - p.headw - 8) / STEP) - 2)
     : 0;
-  /* ★아직 재기 전(첫 프레임)에는 **앞쪽 한 줌만** 그린다. 예전에는 전부(`total`) 그렸는데,
-     장이 수백인 씬에서는 그 한 프레임에 썸네일을 수백 장 부르게 된다 (`lazy` 를 걷어낸 뒤로는
-     실제로 전부 나간다). 재고 나면 바로 아래 구간으로 좁혀진다 — 자리는 `lead`·`tail` 이 지킨다. */
+  /* ★아직 재기 전에는 **앞쪽 몇 칸만** 둔다 — 자리는 `lead`·`tail` 이 지킨다. 재는 것은 화면에 그려지기 전이라
+     (`SceneLane` 의 `useLayoutEffect`) 보통은 이 프레임이 눈에 안 보인다. */
   const to = p.view.w
     ? Math.min(total, Math.ceil((p.view.x + p.view.w - p.headw - 8) / STEP) + 2)
-    : Math.min(total, 24);
+    : Math.min(total, 8);
   const lead = from > 0 ? from * STEP - GAP : 0;
   const tail = total - to > 0 ? (total - to) * STEP - GAP : 0;
   const patchCell = (patch: Partial<Slot>) =>
@@ -1971,12 +1972,16 @@ function SceneRow(
      ★★`loading="lazy"` 로 되돌리지 말 것 — 그쪽은 브라우저가 검사 자체를 미뤄 커서를 올려야
        받아 오는 결함이 있었다 (아래 `<img>` 의 ★★주). 여기서는 관찰자를 우리가 걸어 **첫 판정을
        우리 손으로** 받는다.
-     ★앞의 몇 줄은 재기 전에도 그린다 — 판정이 한 박자 늦어도 맨 위가 비어 보이지 않게. */
+     ★첫 판정은 **화면에 그려지기 전에** 직접 잰다 — 관찰자의 첫 답은 한 프레임 늦어 맨 위가 비어 보인다.
+       예전에는 그것을 막으려고 앞의 네 줄을 무조건 그렸고, 안 보이는 줄의 썸네일까지 불렀다. */
   const rowBox = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(p.offset + p.index < EAGER_ROWS);
-  useEffect(() => {
+  const [near, setNear] = useState(false);
+  useLayoutEffect(() => {
     const el = rowBox.current;
     if (!el) return;
+    const r = el.getBoundingClientRect();
+    const box = el.closest("[data-lane-scroll]")?.getBoundingClientRect();
+    if (!box || (r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right)) setNear(true);
     const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: "300px" });
     io.observe(el);
     return () => io.disconnect();

@@ -218,6 +218,9 @@ export function droppedOf(ws: string, file: string): Dropped {
     : { name: file.split("/").pop() ?? file, rel: `${ws}/${file}` };
 }
 
+/** 마지막에 합친 것 (`withPreviews` 의 ★) */
+let last: { records: Rec[]; previews: PreviewTake[]; ws: string; out: Rec[] } | null = null;
+
 /** 저장된 결과 + 미저장 그림을 **한 목록으로** 만든다.
  *
  *  ★섞는 자리를 여럿 두지 않는다 — 씬 줄과 큰 그림이 같은 목록을 봐야 휠로 넘기는 순서가
@@ -225,6 +228,11 @@ export function droppedOf(ws: string, file: string): Dropped {
  *  ★미저장은 **뒤에 붙는다** — 방금 나온 것이므로 줄에서는 맨 왼쪽에 선다 (줄은 뒤집는다). */
 export function withPreviews(records: Rec[], ws: string, previews: PreviewTake[]): Rec[] {
   if (!previews.length) return records;
+  // ★같은 것을 넣으면 **같은 배열**을 준다 — `takesOf` 가 배열마다 색인을 하나 든다 (`lib/takes` 의 ★★주).
+  //   그릴 때마다 새 배열이면 미저장 그림이 한 장만 있어도 색인을 매번 다시 만든다
+  if (last && last.records === records && last.previews === previews && last.ws === ws) return last.out;
   const mine = previews.filter((p) => p.ws === ws);
-  return mine.length ? [...records, ...mine] : records;
+  const out = mine.length ? [...records, ...mine] : records;
+  last = { records, previews, ws, out };
+  return out;
 }

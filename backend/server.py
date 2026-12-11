@@ -47,7 +47,7 @@ if __name__ == "__main__":
 import anyio.from_thread
 from fastapi import File, Request, UploadFile, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 from pydantic import BaseModel
 
@@ -1536,11 +1536,20 @@ async def get_workspace(ws: str):
     #   base64 가 들어 있다)와 `env`(화면 구조 스냅샷)다. **둘 다 화면이 목록에서 안 읽는다.**
     #   필요할 때 한 장씩 `/api/workspaces/{ws}/env` 로 가져간다.
     # ★파일이 없는 줄은 뺀다 (`Store.live_records` 의 ★★주) — 지운 그림의 목록을 따로 두지 않는다
-    return {
-        "spec": spec,
-        "records": await asyncio.to_thread(lambda: [_light(r) for r in store.live_records(ws)]),
-        "recovered": store.take_recovered(ws),   # ★사본으로 되살렸으면 그 사본의 시각 — 화면이 알린다
-    }
+    return Response(await asyncio.to_thread(_workspace_body, ws, spec), media_type="application/json")
+
+
+def _workspace_body(ws: str, spec: dict | None) -> bytes:
+    """`get_workspace` 의 답을 **글로까지** 만든다. ★스레드에서 부른다.
+
+    ★★dict 를 그대로 돌려주면 FastAPI 가 값을 하나하나 다시 훑어(`jsonable_encoder`) 글로 바꾸는데, 그 일이
+      **이벤트 루프 위에서** 돈다 (사용자 지적 2026-12-11: 그림이 많은 워크스페이스에서 켤 때 느리다).
+      실측: 그림 1.9만 장에 0.6초 — 그동안 썸네일도 못 받았다. 기록은 JSON 파일에서 읽은 것이라 다시 훑을 것이 없다.
+    ★한 줄씩 글로 바꾼다 — 통째로 바꾸면 그동안 GIL 을 쥐고 있어 스레드로 옮긴 보람이 없다."""
+    enc = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
+    rows = ",".join(enc(_light(r)) for r in store.live_records(ws))
+    # ★사본으로 되살렸으면 그 사본의 시각(`recovered`) — 화면이 알린다
+    return f'{{"spec":{enc(spec)},"records":[{rows}],"recovered":{enc(store.take_recovered(ws))}}}'.encode("utf-8")
 
 
 @app.put("/api/workspaces/{ws}")
@@ -2658,7 +2667,11 @@ async def _start_queue():
     #   그대로 남아 개발판에 못 붙었다. 서버가 뜨는 자리는 어느 모드든 반드시 지난다.
     write_mcp_endpoint()
     # ★검열 모델을 뒤에서 미리 올린다 (`censor.warm` 의 ★★주). 데몬 스레드 — 끝나기 전에 서버가 내려가도 붙잡지 않는다
-    threading.Thread(target=censor.warm, name="censor-warm", daemon=True).start()
+    #   ★**잠깐 뒤에** 올린다 — 바로 올리면 첫 워크스페이스를 여는 일과 겹쳐 그쪽이 늦어진다
+    #     (실측 2026-12-11, 그림 1.9만 장: 0.27초 → 0.52초). 그 사이에 검열로 들어가면 그 요청이 직접 올린다
+    warm = threading.Timer(5, censor.warm)
+    warm.daemon = True
+    warm.start()
     # ★★기록 옮기기는 **서버가 뜨는 자리**에서 건다 (`_records_phase`). 임포트 때 걸면 개발 리로드 모드의
     #   부모 프로세스와 워커가 둘 다 돌리고, 판정이 서버를 임포트하기만 해도 돈다.
     #   ★★**진짜로 서비스할 때만** 건다 (`PEROPIX_SERVING`, `main()` 이 켠다). 판정이 `TestClient` 로

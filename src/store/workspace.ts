@@ -441,6 +441,13 @@ type S = {
  *    카드를 잃지 않게 한 규칙, `prompt.load`), 새 것은 꺼진 채로 시작해야 한다. */
 const freshPrompt = (): TabPrompt => ({ base: [], baseUc: [], styleOn: false });
 
+/** 별표 목록을 집합으로 — 씬이 그릴 때마다 장마다 묻는다. ★목록은 바뀔 때마다 새 배열이라 배열이 곧 열쇠다 */
+let stars: { of: string[] | undefined; files: Set<string> } = { of: undefined, files: new Set() };
+function starSet(list: string[] | undefined): Set<string> {
+  if (stars.of !== list) stars = { of: list, files: new Set(list) };
+  return stars.files;
+}
+
 /** 탭이 다른 워크스페이스로 **옮겨지는 중**인 워크스페이스 이름 — 그동안 그 spec 의 자동 저장을 멈춘다
  *  (`moveTabToWs`·`save`). 화면은 놓는 즉시 탭을 뺀 임시 상태를 들고 있는데, 그것을 서버에 쓰면
  *  서버가 옮기려는 탭이 파일에서 사라져 옮기기가 실패한다. */
@@ -1706,7 +1713,7 @@ export const useWs = create<S>((set, get) => ({
 
   /** ★`?? []` — 별표가 없던 시절에 저장된 워크스페이스에는 이 칸이 아예 없다 */
   isStarred: (file) =>
-    isPreviewFile(file) ? !!previewOf(file)?.starred : !!get().spec?.selection.starred?.includes(file),
+    isPreviewFile(file) ? !!previewOf(file)?.starred : starSet(get().spec?.selection.starred).has(file),
 
   activeSceneGroup: () => get().spec?.sceneGroups.find((t) => t.id === get().spec!.activeSceneGroup),
 
