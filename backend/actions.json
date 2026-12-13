@@ -231,6 +231,34 @@
       }
     },
     {
+      "id": "toggle_character",
+      "desc": "★**캐릭터 카드를 지우지 않고 켜고 끈다** — 화면의 카드 스위치와 같다. 꺼 두면 그 인물이 생성에 안 실리고, 켜면 적어 둔 그대로 돌아온다. «한 탭에 여럿을 두고 한 명씩 뽑아» 는 지우고 다시 꽂지 말고 이것으로 켤 인물만 켠다. ★지금 값은 `get_workspace` 의 `characters[].on` 이다. 한 장에 실을 수 있는 인물 수를 넘겨 켜면 거절된다 (순차 생성 `set_seq_chars` 가 켜져 있으면 한 장에 한 명이라 상한이 없다).",
+      "args": {
+        "character": {
+          "type": "string",
+          "desc": "캐릭터 카드 — **id** (이름도 받지만 겹치면 거절한다)",
+          "required": true
+        },
+        "on": {
+          "type": "boolean",
+          "desc": "켤지(true) 끌지(false)",
+          "required": true
+        },
+        "workspace": {
+          "type": "string",
+          "desc": "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)"
+        },
+        "tab": {
+          "type": "string",
+          "desc": "어느 탭 — id 가 정확하다 (이름도 받는다). 비우면 말을 건 때의 탭"
+        },
+        "sceneGroup": {
+          "type": "string",
+          "desc": "어느 씬 그룹 — **id 로** 줘라 (이름은 탭마다 겹친다). 비우면 말을 건 때의 씬 그룹"
+        }
+      }
+    },
+    {
       "id": "delete_scene_card",
       "desc": "★**씬 카드(씬 칸 묶음)를 통째로 지운다** — 그 안의 씬과 **그림도 함께 휴지통으로** 간다. 씬 하나만 지우는 것은 `delete_scene` 이다. 카드 id 는 `get_workspace` 의 `cards[].id` 다.",
       "args": {

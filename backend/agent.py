@@ -1556,6 +1556,9 @@ The user makes art with NovelAI (NAI); a prompt is **Danbooru tags** joined by c
   2. **Add an empty card on screen** - `add_style_card` / `add_character` / `create_scene`.
   3. **Put a saved deck card on screen** - `apply_card`.
   4. **Remove from screen** - `remove_style_card` / `remove_character` / `delete_scene`.
+     To leave a character out of the next images without losing it, switch its card off
+     with `toggle_character` instead (`characters[].on`); switch it back on later. One tab
+     can hold several characters and you enable only the ones to draw.
   5. **Save to the deck** - `save_card` (what is on screen) when they want to keep it.
   6. **Make or overwrite a deck card directly** - `create_card` / `update_card` - when they
      want a deck card that is not on screen.
