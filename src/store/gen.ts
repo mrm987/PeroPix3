@@ -451,6 +451,14 @@ export function clampCharsToModel() {
   return over.length;
 }
 
+/** 순차 생성 켜고 끄기. ★끌 때도 상한이 다시 걸리므로 모델 전환과 같이 넘은 것을 뒤에서부터 끈다.
+ *  순차 생성 중에는 상한 없이 켤 수 있어서, 그대로 끄면 상한을 넘은 채로 남았다 (2026-12-14).
+ *  화면의 스위치와 조수의 `set_seq_chars` 가 이 함수 하나를 부른다. 끈 수를 돌려준다. */
+export function setSeqCharsCapped(on: boolean): number {
+  usePrompt.getState().setSeqChars(on);
+  return on ? 0 : clampCharsToModel();
+}
+
 /** ★★**바뀌는 자리가 여럿이라** `set()` 이 아니라 스토어를 구독한다 —
  *  메타데이터 적용(`metaApply`)·베이스 그림 크기 맞춤(`fitSizeToBase`)·이미지 입력도
  *  `params` 를 직접 갈아 끼운다. 한 곳만 잡으면 나머지가 조용히 안 담긴다.

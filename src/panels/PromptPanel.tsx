@@ -2,6 +2,7 @@ import { useI18n } from "../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { compileBlocks } from "../lib/blocks";
 import { usePrompt } from "../store/prompt";
+import { setSeqCharsCapped } from "../store/gen";
 import { useUi } from "../store/ui";
 import { StyleSection, CharSection, CharGroupSection, CharOutZone, JoinZone, addBlankChar, charAddBtn, type SectionProps } from "./PromptSections";
 import { BlockLibButton } from "../blocks/BlockDrawer";
@@ -236,7 +237,6 @@ function Pre({ label, text, accent }: { label: string; text: string; accent?: st
 function SeqCharsFrame({ children }: { children: React.ReactNode }) {
   const t = useI18n((s) => s.t);
   const on = usePrompt((s) => s.seqChars);
-  const setSeqChars = usePrompt((s) => s.setSeqChars);
   return (
     <div
       data-seq-frame={on ? "on" : "off"}
@@ -255,7 +255,7 @@ function SeqCharsFrame({ children }: { children: React.ReactNode }) {
     >
       <button
         data-seq-chars={on ? "on" : "off"}
-        onClick={() => setSeqChars(!on)}
+        onClick={() => setSeqCharsCapped(!on)}
         data-tip={t("prompt.seqCharsTip")}
         style={{
           width: "100%",

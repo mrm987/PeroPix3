@@ -21,7 +21,7 @@ import { findSetAt, findTab, tabOf, whereOf } from "./findAt.ts";
 import { useCensor } from "../store/censor";
 import { useQueue } from "../store/queue";
 import { useUi } from "../store/ui";
-import { canEnableChar, charLimit, useGen } from "../store/gen";
+import { canEnableChar, charLimit, setSeqCharsCapped, useGen } from "../store/gen";
 import { useLlm } from "../store/llm";
 import { usePrompt } from "../store/prompt";
 import { MAX_VIBES, useImageInput, type RefMode } from "../store/imageInput";
@@ -307,7 +307,8 @@ defineAction({
   desc: "★**순차 생성 모드를 켜고 끈다** — 켜면 켜 둔 캐릭터를 한 장에 모으지 않고 **한 명씩** "
     + "차례로 뽑는다. «인물마다 따로 뽑아 줘»·«한 장에 다 넣지 말고 하나씩» 이 이것이다. "
     + "★장 수가 **켜진 캐릭터 수만큼 곱해진다**. 한 장에 한 명이라 모델의 캐릭터 수 상한도 안 걸린다. "
-    + "지금 값은 `get_workspace` 의 `prompt.seqChars` 다. 끄면 예전처럼 한 장에 모인다.",
+    + "지금 값은 `get_workspace` 의 `prompt.seqChars` 다. 끄면 예전처럼 한 장에 모인다. "
+    + "끌 때 모델 상한을 넘게 켜져 있으면 뒤에서부터 끄고 그 수를 알린다.",
   args: {
     on: { type: "boolean", desc: "켤지(true) 끌지(false)", required: true },
     workspace: { type: "string", desc: "어느 워크스페이스 — 비우면 지금 열린 것. 바깥(MCP)에서 다른 것을 주면 화면은 그대로 두고 거기서 한다 (앱 안 조수는 거절된다)" },
@@ -322,13 +323,14 @@ defineAction({
     const o = openAddress(a);
     if ("error" in o) return o;
     const was = usePrompt.getState().seqChars;
-    usePrompt.getState().setSeqChars(a.on);
+    const cut = setSeqCharsCapped(a.on);
     const n = usePrompt.getState().chars.filter((c) => c.on).length;
     return {
       ok: true,
       did: a.on
         ? `${o.where}의 순차 생성을 켬 — 켜 둔 캐릭터 ${n}명을 한 명씩 뽑는다`
-        : `${o.where}의 순차 생성을 끔 — 캐릭터를 한 장에 모은다`,
+        : `${o.where}의 순차 생성을 끔 — 캐릭터를 한 장에 모은다`
+          + (cut ? ` · 상한 ${charLimit()}명을 넘어 뒤의 캐릭터 ${cut}명을 끔` : ""),
       at: {
         kind: "prompt",
         workspace: useWs.getState().current ?? undefined,
