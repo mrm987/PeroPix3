@@ -172,6 +172,8 @@ export const usePreviews = create<S>((set, get) => ({
         exclude_slot_number: it.save.exclude_slot_number,
         enhance_of: it.enhance_of,
         seed: it.seed,
+        // ★뽑은 시각을 레코드에 남긴다. 저장한 시각을 쓰면 저장한 그림이 그 씬의 그림 차례에서 맨 뒤로 간다
+        ts: it.ts,
         // ★뽑을 때의 구조를 그대로 돌려보낸다 (위 `env` 의 ★주)
         env: it.env ?? null,
         inputs_key: it.inputs_key ?? null,

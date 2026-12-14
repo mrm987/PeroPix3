@@ -2385,6 +2385,19 @@ class SavePreviewBody(BaseModel):
     env: dict | None = None
     #: ★뽑을 때의 이미지 입력을 찾는 열쇠 (`_PREVIEW_INPUTS`). 생성 응답으로 나갔던 것이 돌아온다
     inputs_key: str | None = None
+    #: ★★뽑은 시각 (미리보기의 `ts`). 레코드에 이것을 남긴다. 저장한 시각을 쓰면 저장한 그림이 그 씬의
+    #:  그림 차례에서 맨 뒤로 간다 (사용자 지시 2026-12-14). 없거나 못 읽으면 지금 시각이다
+    ts: str | None = None
+
+
+def _taken_at(ts: str | None) -> str:
+    """미리보기가 들고 온 뽑은 시각을 레코드 모양(`초까지`)으로. 없거나 못 읽으면 지금."""
+    if ts:
+        try:
+            return datetime.fromisoformat(ts).replace(tzinfo=None).isoformat(timespec="seconds")
+        except ValueError:
+            pass
+    return datetime.now().isoformat(timespec="seconds")
 
 
 @app.post("/api/save-preview")
@@ -2415,7 +2428,7 @@ async def save_preview(body: SavePreviewBody):
                              body.exclude_slot_number, fmt, data)
     inputs = _PREVIEW_INPUTS.get(body.inputs_key or "") or {}
     rec = {
-        "ts": datetime.now().isoformat(timespec="seconds"),
+        "ts": _taken_at(body.ts),
         "file": rel,
         "scene_group": body.scene_group,
         "cell": body.cell,
