@@ -472,6 +472,12 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     whiteSpace: "nowrap",
   });
   const tabName = spec?.tabs?.find((x) => x.id === g?.tabId)?.name ?? "";
+  /** 씬 카드 추가 — 위 필터 줄 끝과 목록 맨 아래 두 곳이 같은 것을 부른다. 거르고 있으면 새 카드가 안 보이므로 거르기를 푼다 */
+  const addCard = () => {
+    if (!g) return;
+    useWs.getState().addCard(g.id);
+    if (fcard) useReview.getState().setFilter(null);
+  };
 
   return (
     <div data-review style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -499,10 +505,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             <button
               data-add-card
               data-tip={t("scenes.addCard")}
-              onClick={() => {
-                useWs.getState().addCard(g.id);
-                if (fcard) useReview.getState().setFilter(null);
-              }}
+              onClick={addCard}
               style={{ ...chip(false), display: "grid", placeItems: "center", width: 26, height: 24, padding: 0, borderStyle: "dashed", color: "var(--ink-faint)" }}
             >
               {Icon.plus12}
@@ -563,6 +566,19 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             );
           })}
         {g && !fcard && <DropLine on={lane.drop?.kind === "card" && lane.drop.index === g.cards.length} />}
+        {/* 맨 아래에도 「씬 카드 추가」 — 일반 모드의 씬 목록 끝과 같은 모양이다 */}
+        {g && (
+          <div style={{ borderTop: "1px dashed var(--line)", marginTop: 10 }}>
+            <button
+              data-add-card="end"
+              onClick={addCard}
+              style={{ display: "inline-flex", alignItems: "center", gap: "var(--sp-2)", padding: "var(--sp-3) var(--sp-5)", color: "var(--ink-faint)", fontSize: "var(--text-2xs)" }}
+            >
+              {Icon.plus}
+              {t("scenes.addCard")}
+            </button>
+          </div>
+        )}
       </div>
 
       {lane.ghost && (dragCard || dragIt) && (
