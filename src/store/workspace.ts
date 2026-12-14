@@ -88,7 +88,7 @@ export type Slot = {
   comment?: string;
 };
 
-/** 검수 판정 — `ok` 선택 · `ng` 다시 · `new` 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`) */
+/** 검수 판정 — `ok` 통과 · `ng` 다시 · `new` 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`) */
 export type Judge = "ok" | "ng" | "new";
 
 /** 옛 슬롯을 블록으로 — ★칸 하나는 **블록 하나**다 (`slotBlock`, 2026-08-20).
@@ -322,7 +322,7 @@ type S = {
   isStarred: (file: string) => boolean;
   /** 검수 판정 (미저장 그림은 그 그림에 붙는다) */
   judgeOf: (file: string) => Judge | undefined;
-  /** 선택(`ok`) · 다시(`ng`)를 준다. 같은 판정을 다시 주면 지운다. `Ctrl+Z` 로 되돌린다 */
+  /** 통과(`ok`) · 다시(`ng`)를 준다. 같은 판정을 다시 주면 지운다. `Ctrl+Z` 로 되돌린다 */
   setJudge: (files: string[], v: "ok" | "ng") => void;
   /** 판정을 그때 상태로 되돌린다 — 되돌리기 로그가 담아 둔 길이다 */
   restoreJudge: (before: Record<string, Judge>) => void;

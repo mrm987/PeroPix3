@@ -527,6 +527,13 @@ export const Icon = {
       <path d="M8 4v6h8V4M8 20v-6h8v6" />
     </>,
   ),
+  save12: s(
+    <>
+      <path d="M5 4h11l3 3v13H5z" />
+      <path d="M8 4v6h8V4M8 20v-6h8v6" />
+    </>,
+    12,
+  ),
   /** 새 폴더 */
   folderPlus: s(
     <>

@@ -1442,7 +1442,7 @@ export const ko: Dict = {
     undoText: "글 편집",
     undoImages: "그림 지우기",
     undoStar: "별표를 되돌렸습니다",
-    undoJudge: "선택 · 다시",
+    undoJudge: "통과 · 다시",
   },
 
   /** 생성 화면의 검수 (`panels/ReviewGrid`, 시안 `docs/review-mode-mockup.html`) */
@@ -1450,7 +1450,7 @@ export const ko: Dict = {
     normal: "일반",
     review: "검수",
     all: "전체",
-    pick: "선택",
+    pick: "통과",
     retry: "다시",
     comment: "코멘트 (to AI)",
     unjudged: "미판정",
@@ -1462,8 +1462,11 @@ export const ko: Dict = {
     noneDown: "아래쪽에 미판정 씬이 더 없습니다",
     noneAny: "미판정 씬이 없습니다",
     fresh: "새로",
-    picked: "선택 {a}/{b}",
-    allPicked: "전부 선택",
+    picked: "통과 {a}/{b}",
+    allPicked: "전부 통과",
+    /** 미저장 중 통과한 그림을 한 번에 파일로 저장 (`ReviewGrid` 의 필터 줄) */
+    saveOk: "통과 {n}장 저장",
+    savedOk: "통과한 그림 {n}장을 저장했습니다",
     prompt: "씬 프롬프트",
     less: "접기",
   },

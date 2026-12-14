@@ -1396,7 +1396,7 @@ export const en = {
     undoText: "text edit",
     undoImages: "image deletion",
     undoStar: "Star undone",
-    undoJudge: "Pick / retry",
+    undoJudge: "Pass / retry",
   },
 
   /** Review on the generate screen (`panels/ReviewGrid`, mockup `docs/review-mode-mockup.html`) */
@@ -1404,7 +1404,7 @@ export const en = {
     normal: "Normal",
     review: "Review",
     all: "All",
-    pick: "Pick",
+    pick: "Pass",
     retry: "Retry",
     comment: "Comment (to AI)",
     unjudged: "Unjudged",
@@ -1416,8 +1416,11 @@ export const en = {
     noneDown: "No more unjudged scenes below",
     noneAny: "No unjudged scenes",
     fresh: "New",
-    picked: "Picked {a}/{b}",
-    allPicked: "All picked",
+    picked: "Passed {a}/{b}",
+    allPicked: "All passed",
+    /** Saves every unsaved image judged pass at once (the filter bar of `ReviewGrid`) */
+    saveOk: "Save {n} passed",
+    savedOk: "Saved {n} passed images",
     prompt: "Scene prompt",
     less: "Less",
   },

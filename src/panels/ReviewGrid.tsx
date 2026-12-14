@@ -20,7 +20,7 @@ import { allCells, takesOfScene, useWs, type Judge, type Rec, type SceneCard, ty
 import { observeSize, onEveryWindow, queryAnyWindow, useWin } from "../lib/floatWin";
 import { useLaneReorder, type LaneDrop } from "../lib/useReorder";
 import { columnsOf } from "../lib/sceneLines";
-import { removeTakes } from "../lib/sceneTakes";
+import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
 import { defaultShown, oldestFirst, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
@@ -28,7 +28,7 @@ import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { takeSrc } from "./SceneLane";
 
-/** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림마다 선택 · 다시를 준다 (사용자 결정 2026-12-14,
+/** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림마다 통과 · 다시를 준다 (사용자 결정 2026-12-14,
  *  시안 `docs/review-mode-mockup.html`). 규칙은 `lib/review`, 보기 상태는 `store/review` 다.
  *
  *  ★씬 영역과 큰 그림 자리를 **통째로 바꾼다** (`Canvas` 의 `SceneStage`). 프롬프트 패널 · 생성 버튼 · 카드덱은 그대로다.
@@ -153,7 +153,7 @@ export function ReviewSwitch({ overlay }: { overlay?: boolean }) {
   );
 }
 
-/** 위 줄 탭 이름 옆의 선택 수 — 검수일 때만. 씬이 전부 선택이면 「전부 선택」 */
+/** 위 줄 탭 이름 옆의 통과 수 — 검수일 때만. 씬이 전부 통과면 「전부 통과」 */
 export function TabTally({ tabId }: { tabId: string }) {
   const t = useI18n((s) => s.t);
   const on = useReviewOn();
@@ -400,7 +400,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     if (box && el) glideTo(box, el, () => flash(el));
   }, [ping]);
 
-  /* 키 — 1 선택 · 2 다시 · ← → 씬(라이트박스면 그림) · Enter 크게 보기 · Esc 닫기 · Ctrl+Z 되돌리기.
+  /* 키 — 1 통과 · 2 다시 · ← → 씬(라이트박스면 그림) · Enter 크게 보기 · Esc 닫기 · Ctrl+Z 되돌리기.
      ★씬이 안 떠 있으므로 `Ctrl+Z` 의 임자는 여기다 (`SceneLane` 의 ★★주: 두 곳에서 매달면 두 걸음이 되돌아간다) */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -506,6 +506,30 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     useWs.getState().addCard(g.id);
     if (fcard) useReview.getState().setFilter(null);
   };
+  /** ★★미저장 중 통과한 그림 — 이 워크스페이스 전부다 (탭 · 씬 그룹을 가리지 않는다). 자동 저장을 끄고 검수할 때
+   *  통과한 것만 한 번에 파일로 남긴다 (사용자 지시 2026-12-14). 저장 자리와 이름은 한 장씩 저장할 때와 같다 (`saveTake`) */
+  const okPreviews = useMemo(() => previews.filter((x) => x.ws === ws && x.judge === "ok").map((x) => x.file), [previews, ws]);
+  const [savingOk, setSavingOk] = useState(false);
+  const saveOk = async () => {
+    if (savingOk) return;
+    setSavingOk(true);
+    let n = 0;
+    let err: unknown = null;
+    // ★한 장씩 차례로 — 이름 번호(`next_name`)가 생성 순서대로 붙는다
+    for (const f of okPreviews) {
+      try {
+        const saved = await saveTake(f);
+        n++;
+        // 카드가 보던 그림이 저장된 것으로 바뀌었다 — 경로가 바뀌므로 보던 그림을 옮겨 적는다
+        for (const [cell, v] of Object.entries(useReview.getState().shown)) if (v === f) useReview.getState().setShown(cell, saved);
+      } catch (e) {
+        err ??= e;
+      }
+    }
+    setSavingOk(false);
+    if (n) toast(t("review.savedOk", { n }));
+    if (err) toast(String(err), "warn");
+  };
 
   return (
     <div data-review style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -541,6 +565,20 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           )}
         </div>
         <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: 4, fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
+          {okPreviews.length > 0 && (
+            <>
+              <button
+                data-review-save-ok
+                disabled={savingOk}
+                onClick={() => void saveOk()}
+                style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, color: "var(--warn)", border: "1px solid color-mix(in srgb, var(--warn) 55%, var(--line))" }}
+              >
+                {Icon.save12}
+                {t("review.saveOk", { n: okPreviews.length })}
+              </button>
+              <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
+            </>
+          )}
           <span>
             {t("review.unjudged")} <b style={{ color: "var(--ink)" }}>{unCount}</b>
           </span>
@@ -823,7 +861,7 @@ function Mark() {
   );
 }
 
-/** 씬 카드 — 그림 한 장 · 시드 · 선택/다시 · 코멘트 · 씬 프롬프트.
+/** 씬 카드 — 그림 한 장 · 시드 · 통과/다시 · 코멘트 · 씬 프롬프트.
  *  ★프롬프트를 누르면 그림 · 버튼을 빼고 카드 전체를 프롬프트 칸으로 쓴다 — 카드 높이는 그대로다 (사용자 지시 2026-12-14) */
 function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const t = useI18n((s) => s.t);
@@ -1125,7 +1163,7 @@ function LineLabel({ dest }: { dest: string }) {
   );
 }
 
-/** 그림 오른쪽 위의 판정 표시 — 선택은 초록 원의 체크, 다시는 빨간 원의 화살표 */
+/** 그림 오른쪽 위의 판정 표시 — 통과는 초록 원의 체크, 다시는 빨간 원의 화살표 */
 function JudgeMark({ v, size, at }: { v: "ok" | "ng"; size: number; at: number }) {
   const big = size >= 28;
   return (

@@ -1,7 +1,7 @@
-/** ★★생성 화면의 **검수** — 씬마다 카드 한 장으로 보며 그림마다 선택 · 다시를 주는 보기 (사용자 결정 2026-12-14,
+/** ★★생성 화면의 **검수** — 씬마다 카드 한 장으로 보며 그림마다 통과 · 다시를 주는 보기 (사용자 결정 2026-12-14,
  *  시안 `docs/review-mode-mockup.html`). 화면은 `panels/ReviewGrid`, 판정은 `store/workspace` 의 `selection.judge` 다.
  *
- *  ★판정은 그림마다다 (`ok` 선택 · `ng` 다시). 한 씬에 선택한 그림을 여럿 둘 수 있다 (바리에이션).
+ *  ★판정은 그림마다다 (`ok` 통과 · `ng` 다시). 한 씬에 통과한 그림을 여럿 둘 수 있다 (바리에이션).
  *  ★`new` 는 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landsInJudged`).
  *  ★검수에서 생성을 누르면 **다시인 그림이 있는 씬과 빈 씬만** 씬당 장수만큼 뽑는다. 있던 그림 · 판정 · 코멘트는 그대로 두고
  *    새 그림은 뒤에 쌓인다 — 다시는 생성해도 풀리지 않는다 (사용자 지시 2026-12-14). */
@@ -13,7 +13,7 @@ import { allCells, allScenes, takesOfScene, useWs, type Judge, type SceneGroup, 
 
 type Group = Extract<SceneGroup, { kind: "sceneGroup" }>;
 
-/** 씬 상태 — `empty` 그림 없음 · `un` 미판정 · `ng` 다시 · `ok` 선택 */
+/** 씬 상태 — `empty` 그림 없음 · `un` 미판정 · `ng` 다시 · `ok` 통과 */
 export type SceneState = "empty" | "un" | "ng" | "ok";
 
 /** ★검수가 지금 켜져 있나 — 큰 그림이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (검수는 둘을 한 격자로 바꾸는 보기다) */
@@ -41,8 +41,8 @@ export function reviewTakes(all: Rec[], group: Group, cell: Slot, cells = allCel
   return [...takesOfScene(all, group, cells, cell)].sort(oldestFirst);
 }
 
-/** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 다시가 하나라도 있으면 다시, 선택이 있으면 선택이다.
- *  예전부터 있던 판정 안 한 그림은 쓰지 않는 후보로 보고 넘어간다 (선택한 그림이 하나라도 있으면 선택) */
+/** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 다시가 하나라도 있으면 다시, 통과가 있으면 통과다.
+ *  예전부터 있던 판정 안 한 그림은 쓰지 않는 후보로 보고 넘어간다 (통과한 그림이 하나라도 있으면 통과) */
 export function stateOf(files: string[], judgeOf: (f: string) => Judge | undefined): SceneState {
   if (!files.length) return "empty";
   const js = files.map(judgeOf);
@@ -95,7 +95,7 @@ export function useReviewPlan(): ReturnType<typeof reviewPlan> | null {
   return reviewPlan(group, withPreviews(records, ws, previews));
 }
 
-/** 위 줄 탭 하나의 선택한 씬 수 / 씬 수 — 그 탭의 씬 그룹 전부를 센다 */
+/** 위 줄 탭 하나의 통과한 씬 수 / 씬 수 — 그 탭의 씬 그룹 전부를 센다 */
 export function tabTally(tabId: string, all: Rec[]): { ok: number; n: number } {
   const s = useWs.getState();
   let ok = 0;

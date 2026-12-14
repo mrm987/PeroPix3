@@ -70,7 +70,7 @@ type S = {
   discard: (files: string[]) => () => void;
   /** 여러 장의 별표를 켜고 끄고 **도로 되돌리는 함수**를 돌려준다 (`workspace.setStars` 의 되돌리기) */
   star: (files: string[], on: boolean) => () => void;
-  /** 여러 장에 선택 · 다시를 준다 (같은 판정이면 지운다). 되돌리는 함수를 돌려준다 (`workspace.setJudge`) */
+  /** 여러 장에 통과 · 다시를 준다 (같은 판정이면 지운다). 되돌리는 함수를 돌려준다 (`workspace.setJudge`) */
   judge: (files: string[], v: "ok" | "ng") => () => void;
   /** 「새로」 표시를 뗀다 (`workspace.clearNew`) */
   clearNew: (files: string[]) => void;
