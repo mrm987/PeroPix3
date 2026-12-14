@@ -1150,6 +1150,19 @@ function Lightbox(p: {
   }, []);
   const d = nat && nat.file === file ? nat : null;
   const s = d && box.w && box.h ? Math.min(box.w / d.w, box.h / d.h) : 0;
+  /** 오른쪽 칸 — 보는 그림의 작은 그림이 칸 밖에 있으면 보이는 데까지만 굴린다.
+   * scrollIntoView 는 overflow hidden 인 조상까지 굴리므로 이 칸의 scrollTop 만 고친다 */
+  const sideRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const side = sideRef.current;
+    const th = side?.querySelector<HTMLElement>(`[data-review-lb-thumb="${k}"]`);
+    if (!side || !th) return;
+    const gap = 8;
+    const top = th.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop;
+    const bottom = top + th.offsetHeight;
+    if (top - gap < side.scrollTop) side.scrollTop = top - gap;
+    else if (bottom + gap > side.scrollTop + side.clientHeight) side.scrollTop = bottom + gap - side.clientHeight;
+  }, [file, k]);
   const ovb: React.CSSProperties = {
     position: "absolute",
     padding: "3px 10px",
@@ -1241,7 +1254,7 @@ function Lightbox(p: {
         {nav(1)}
       </div>
 
-      <div style={{ background: "var(--bg)", borderLeft: "1px solid var(--line)", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 10, overflow: "auto", minHeight: 0 }}>
+      <div ref={sideRef} data-review-lb-side style={{ background: "var(--bg)", borderLeft: "1px solid var(--line)", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 10, overflow: "auto", minHeight: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "var(--text-lg)", fontWeight: "var(--w-bold)", minWidth: 0 }}>
           <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 12, lineHeight: 1, color: "var(--ink-soft)", background: "var(--panel)", border: "1px solid var(--line)", padding: "4px 6px", borderRadius: 5 }}>
             {pad3(it.no)}
