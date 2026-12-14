@@ -10,6 +10,7 @@ import { kindColor } from "../cards/kindColor";
 import { TYPE } from "../styles/type";
 import { useGen } from "../store/gen";
 import { usePrompt } from "../store/prompt";
+import { runningPendingId, stepKey, useQueue, type Pending } from "../store/queue";
 import { isGenerateKey, useUi } from "../store/ui";
 import { usePreviews, withPreviews, isPreviewFile } from "../store/previews";
 import { useReview } from "../store/review";
@@ -34,7 +35,8 @@ import { takeSrc } from "./SceneLane";
  *  ★고른 씬 · 라이트박스에 띄운 그림은 `sceneFocus` 다 — 일반으로 돌아가도 같은 씬을 보고 있다.
  *  ★카드에는 그림이 **한 장만** 보인다. 그림 위에서 휠을 돌리면 그 씬의 다른 그림으로 바뀐다 (사용자 지시 2026-12-14). */
 
-type Item = { card: SceneCard; cell: Slot; recs: Rec[]; files: string[]; no: number; index: number };
+/** `waits` 는 그 씬에 넣은 생성 중 · 대기 칸이다 (`store/queue` 의 `pending`, 넣은 차례) */
+type Item = { card: SceneCard; cell: Slot; recs: Rec[]; files: string[]; waits: Pending[]; no: number; index: number };
 type Sec = { card: SceneCard; items: Item[] };
 type JudgeOf = (f: string) => Judge | undefined;
 type LbProps = { dims: { w: number; h: number } | null; onRemove: () => void };
@@ -43,11 +45,25 @@ type LbProps = { dims: { w: number; h: number } | null; onRemove: () => void };
 const ratioOf = (r: number) => Math.min(16 / 9, Math.max(9 / 16, r || 1));
 const pad3 = (n: number) => String(n).padStart(3, "0");
 
-/** 카드에 보일 그림 — 고른 것이 아직 그 씬에 있으면 그것, 아니면 `defaultShown` */
-const shownOf = (it: Item, shown: Record<string, string>, judgeOf: JudgeOf): string | null => {
+/** 만드는 중인 칸을 카드에 띄울 때 `shown` 에 담는 열쇠 — 그림 경로와 섞이지 않게 앞에 붙인다 */
+const WAIT = "wait:";
+type View = { file: string; wait?: undefined } | { file?: undefined; wait: Pending };
+/** ★★카드에 보일 것 — 그림 한 장, 또는 그 씬의 생성 중 · 대기 칸 (일반 모드의 대기 칸과 같은 것).
+ *  고른 것이 아직 있으면 그것. 없으면 대기 칸이 있고 **볼 그림이 없을 때**(빈 씬 · 전부 판정한 씬) 대기 칸(지금 그리는 칸이 먼저),
+ *  아니면 `defaultShown`. 그래서 새 그림이 들어오면 바로 그 그림이 보이고, 남은 대기 칸은 여러 장 표시의 점으로 남는다.
+ *  ★생성을 넣으면 그 씬들의 고른 것을 잊으므로(`useReview.forget`) 다시 · 빈 씬의 카드는 곧바로 대기 칸을 보인다 */
+const viewOf = (it: Item, shown: Record<string, string>, judgeOf: JudgeOf, runId: string | null): View | null => {
   const s = shown[it.cell.id];
-  return s && it.files.includes(s) ? s : defaultShown(it.files, judgeOf);
+  if (s && it.files.includes(s)) return { file: s };
+  const w = s?.startsWith(WAIT) ? it.waits.find((x) => WAIT + x.id === s) : undefined;
+  if (w) return { wait: w };
+  const d = defaultShown(it.files, judgeOf);
+  if (it.waits.length && (!d || stateOf(it.files, judgeOf) !== "un")) return { wait: it.waits.find((x) => x.id === runId) ?? it.waits[0] };
+  return d ? { file: d } : null;
 };
+/** 카드에 보이는 그림 — 대기 칸을 보이고 있으면 `null` (판정 · 크게 보기 · 지우기는 그림에만 걸린다) */
+const shownOf = (it: Item, shown: Record<string, string>, judgeOf: JudgeOf, runId: string | null): string | null =>
+  viewOf(it, shown, judgeOf, runId)?.file ?? null;
 
 /** ★같은 안내는 겹쳐 쌓지 않는다 — 끝에서 미판정 찾기를 거듭 눌러도 토스트가 하나다 (사용자 지시 2026-12-14) */
 let lastNote: { text: string; id: number } | null = null;
@@ -182,26 +198,32 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   const focusCell = useSceneFocus((s) => s.cell);
   const focusFile = useSceneFocus((s) => s.file);
   const judgeOf = useWs.getState().judgeOf;
+  const pending = useQueue((q) => q.pending);
+  /** 지금 그리고 있는 대기 칸 — ★규칙은 `store/queue.runningPendingId` 하나다 (씬 · 큰 그림과 같은 답). 구독해서 읽는다 */
+  const runId = useQueue(() => runningPendingId(spec?.activeSceneGroup));
 
   const group = spec?.sceneGroups.find((x) => x.id === spec.activeSceneGroup);
   const g = group?.kind === "sceneGroup" ? group : null;
   const all = useMemo(() => withPreviews(records, ws, previews), [records, ws, previews]);
-  /** 씬 카드 → 씬마다 그림(오래된 것이 앞). 번호는 탭 안에서 차례대로 (`SceneLane` 과 같다) */
+  /** 씬 카드 → 씬마다 그림(오래된 것이 앞). 번호는 탭 안에서 차례대로 (`SceneLane` 과 같다).
+   *  ★대기 칸은 **이 워크스페이스에 넣은 것만** (`Pending.workspace` 의 ★주) */
   const secs: Sec[] = useMemo(() => {
     if (!g) return [];
     const cells = allCells(g);
+    const mine = pending.filter((q) => q.groupId === g.id && q.workspace === ws);
     let no = 0;
     return g.cards.map((card) => ({
       card,
       items: card.cells.map((cell, index) => {
         const recs = [...takesOfScene(all, g, cells, cell)].sort(oldestFirst);
-        return { card, cell, recs, files: recs.map((r) => r.file), no: ++no, index };
+        const waits = mine.filter((q) => q.cellId === cell.id);
+        return { card, cell, recs, files: recs.map((r) => r.file), waits, no: ++no, index };
       }),
     }));
-  }, [g, all]);
+  }, [g, all, pending, ws]);
   const items = useMemo(() => secs.flatMap((s) => s.items), [secs]);
   const st = (it: Item): SceneState => stateOf(it.files, judgeOf);
-  const shownFile = (it: Item) => shownOf(it, shown, judgeOf);
+  const shownFile = (it: Item) => shownOf(it, shown, judgeOf, runId);
   /** 씬 카드 필터 — 그 카드가 없어졌으면 전체 */
   const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
   const vsecs = fcard ? secs.filter((s) => s.card.id === fcard) : secs;
@@ -232,11 +254,15 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     if (!g) return;
     useWs.getState().setCard(g.id, it.card.id, { cells: it.card.cells.map((x) => (x.id === it.cell.id ? { ...x, ...patch } : x)) });
   };
-  /** 카드 그림 위의 휠 — 그 씬의 그림을 돌아가며 바꾼다 (끝에서 처음으로) */
+  /** 카드 그림 위의 휠 — 그 씬의 그림을 돌아가며 바꾼다 (끝에서 처음으로). 대기 칸은 그림 뒤에 선다 (새 그림이 거기 쌓인다) */
   const cycle = (it: Item, d: 1 | -1) => {
-    const n = it.files.length;
-    const k = Math.max(0, it.files.indexOf(shownFile(it) ?? ""));
-    show(it, it.files[(k + d + n) % n]);
+    const keys = [...it.files, ...it.waits.map((w) => WAIT + w.id)];
+    const v = viewOf(it, shown, judgeOf, runId);
+    const k = Math.max(0, keys.indexOf(v?.file ?? (v?.wait ? WAIT + v.wait.id : "")));
+    const next = keys[(k + d + keys.length) % keys.length];
+    if (it.files.includes(next)) return show(it, next);
+    useReview.getState().setShown(it.cell.id, next);
+    useSceneFocus.getState().focus(it.cell.id, null);
   };
   /** 그림 한 장 지우기 — 휴지통으로 가고 `Ctrl+Z` 로 돌아온다 (`removeTakes`). 카드에는 옆 그림이 보인다 */
   const removeImg = (it: Item, file: string) => {
@@ -346,8 +372,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
       useReview.getState().setLb(false);
       return;
     }
-    if (!focusFile || !lbIt.files.includes(focusFile)) useSceneFocus.getState().focus(lbIt.cell.id, shownOf(lbIt, useReview.getState().shown, judgeOf));
-  }, [lb, lbIt, focusFile, judgeOf]);
+    // ★카드가 대기 칸을 보이고 있어도 라이트박스는 그림을 띄운다
+    if (!focusFile || !lbIt.files.includes(focusFile))
+      useSceneFocus.getState().focus(lbIt.cell.id, shownOf(lbIt, useReview.getState().shown, judgeOf, runId) ?? defaultShown(lbIt.files, judgeOf));
+  }, [lb, lbIt, focusFile, judgeOf, runId]);
 
   // 방향키로 옮긴 씬을 보이게
   useLayoutEffect(() => {
@@ -444,7 +472,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
       const hit = box.ownerDocument.elementFromPoint(e.clientX, e.clientY);
       const imgEl = hit?.closest<HTMLElement>("[data-review-img]");
       const it = imgEl && L.items.find((x) => x.cell.id === imgEl.dataset.reviewImg);
-      if (!it || it.files.length < 2) return;
+      if (!it || it.files.length + it.waits.length < 2) return;
       e.preventDefault();
       L.cycle(it, e.deltaY > 0 ? 1 : -1);
     };
@@ -546,6 +574,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
                   ws={ws}
                   judgeOf={judgeOf}
                   shown={shown}
+                  runId={runId}
                   focusCell={focusCell}
                   editing={editing}
                   editH={editH}
@@ -645,6 +674,8 @@ type SecProps = {
   ws: string;
   judgeOf: JudgeOf;
   shown: Record<string, string>;
+  /** 지금 그리고 있는 대기 칸 (`runningPendingId`) */
+  runId: string | null;
   focusCell: string;
   editing: string | null;
   editH: number;
@@ -671,6 +702,9 @@ function Section(p: SecProps) {
   const rename = useRename(card.name, (v) => onPatch({ name: v }));
   const grip = p.gripOf("card", card.id);
   const picked = p.sec.items.filter((it) => stateOf(it.files, p.judgeOf) === "ok").length;
+  /** 접어 둔 카드도 생성은 돈다 — 배너에 생성 중 · 대기 수를 적는다 */
+  const waiting = p.sec.items.reduce((n, it) => n + it.waits.length, 0);
+  const running = p.sec.items.some((it) => it.waits.some((w) => w.id === p.runId));
   const sceneAt = p.drop?.kind === "scene" && p.drop.cardId === card.id ? p.drop.index : null;
   /** 「씬 추가」 카드의 높이 — 이 씬 카드에서 가장 낮은 카드와 같다 (사용자 지시 2026-12-14) */
   const gridRef = useRef<HTMLDivElement>(null);
@@ -735,6 +769,14 @@ function Section(p: SecProps) {
           <small style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-normal)", color: "rgba(255,255,255,0.72)" }}>
             {t("review.picked", { a: picked, b: p.sec.items.length })}
           </small>
+          {folded && waiting > 0 && (
+            <small
+              data-review-banner-wait={running ? "run" : "queued"}
+              style={{ flexShrink: 0, alignSelf: "center", fontSize: "var(--text-2xs)", lineHeight: 1, padding: "3px 6px", borderRadius: 4, textShadow: "none", color: "#fff", background: running ? "var(--accent)" : "rgba(0,0,0,0.45)" }}
+            >
+              {running ? t("slots.running") : `${t("slots.queued")} ${waiting}`}
+            </small>
+          )}
         </div>
         <div style={{ position: "relative", marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: 2 }}>
           <CardBannerButtons card={card} groupId={p.groupId} chars={p.chars} rename={rename} onPatch={onPatch} />
@@ -788,7 +830,17 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const win = useWin();
   const { it } = p;
   const c = it.cell;
-  const file = shownOf(it, p.shown, p.judgeOf);
+  const view = viewOf(it, p.shown, p.judgeOf, p.runId);
+  const file = view?.file ?? null;
+  /** 보이는 것이 대기 칸이면 그것 — ★지금 그리는 칸이면(`run`) 일반 모드처럼 NAI 가 흘려 준 중간 그림을 깐다 */
+  const wait = view?.wait ?? null;
+  const run = !!wait && wait.id === p.runId;
+  /** 대기 칸의 시드 — 서버가 뽑게 둔 것(-1)은 아직 모른다 */
+  const waitSeed = wait?.seed !== undefined && wait.seed >= 0 ? wait.seed : undefined;
+  const frame = useQueue((q) => (run ? (q.steps[stepKey(p.ws, c.id)] ?? "") : ""));
+  /** 휠로 넘기는 칸 수와 지금 자리 — 그림 뒤에 대기 칸이 선다 */
+  const slots = it.files.length + it.waits.length;
+  const pos = file ? it.files.indexOf(file) : wait ? it.files.length + it.waits.indexOf(wait) : -1;
   const k = file ? it.files.indexOf(file) : -1;
   const rec = k >= 0 ? it.recs[k] : undefined;
   const js = it.files.map(p.judgeOf);
@@ -903,7 +955,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "0 9px", minWidth: 0 }}>
           <div
             ref={imgRef}
-            data-review-img={file ? c.id : undefined}
+            data-review-img={file || wait ? c.id : undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (file) p.onOpen(it, file);
@@ -920,8 +972,35 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                 style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
               />
             )}
-            {!file && (
+            {!file && !wait && (
               <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink-faint)", fontSize: "var(--text-xs)" }}>{t("scenes.noneYet")}</span>
+            )}
+            {/* 생성 중 · 대기 칸 — 일반 모드의 대기 칸과 같은 모양이다 (`SceneRow` 의 `data-pending-cell`).
+                ★중간 그림은 잘라 채우지 않는다 (비율이 깨진다) */}
+            {wait && (
+              <div
+                data-review-wait={wait.id}
+                data-run={run ? "" : undefined}
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  borderRadius: 5,
+                  border: `2px dashed ${run ? "var(--accent)" : "var(--line)"}`,
+                  display: "grid",
+                  placeItems: "center",
+                  backgroundColor: "var(--bg)",
+                  backgroundImage: frame ? `url(${frame})` : "none",
+                  backgroundSize: "contain",
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "center",
+                  color: run ? (frame ? "#fff" : "var(--accent-ink)") : "var(--ink-faint)",
+                  textShadow: frame ? "0 1px 3px rgba(0,0,0,0.8)" : undefined,
+                  fontSize: "var(--text-xs)",
+                  pointerEvents: "none",
+                }}
+              >
+                {run ? t("slots.running") : t("slots.queued")}
+              </div>
             )}
             {j === "new" && (
               <span style={{ position: "absolute", left: 7, top: 7, padding: "4px 6px", borderRadius: 5, background: "var(--accent)", color: "#fff", fontSize: 10, lineHeight: 1, fontWeight: "var(--w-bold)", pointerEvents: "none" }}>
@@ -929,23 +1008,42 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
               </span>
             )}
             {(j === "ok" || j === "ng") && <JudgeMark v={j} size={22} at={7} />}
-            {it.files.length > 1 && (
+            {slots > 1 && (
               <span style={{ position: "absolute", left: 7, bottom: 7, display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)", pointerEvents: "none" }}>
                 <span style={{ display: "grid", color: "var(--ink-soft)" }}>{Icon.stack12}</span>
-                {k + 1}/{it.files.length}
-                {it.files.length <= 12 &&
-                  js.map((x, n) => (
-                    <i
-                      key={n}
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: "50%",
-                        background: x === "ok" ? "var(--ok)" : x === "ng" ? "var(--err)" : "rgba(255,255,255,0.35)",
-                        boxShadow: n === k ? "0 0 0 1.5px #fff" : undefined,
-                      }}
-                    />
-                  ))}
+                {pos + 1}/{slots}
+                {slots <= 12 && (
+                  <>
+                    {js.map((x, n) => (
+                      <i
+                        key={n}
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: "50%",
+                          background: x === "ok" ? "var(--ok)" : x === "ng" ? "var(--err)" : "rgba(255,255,255,0.35)",
+                          boxShadow: n === pos ? "0 0 0 1.5px #fff" : undefined,
+                        }}
+                      />
+                    ))}
+                    {/* 대기 칸은 속이 빈 점 · 지금 그리는 칸은 강조색 점 */}
+                    {it.waits.map((w, n) => (
+                      <i
+                        key={w.id}
+                        data-review-wait-dot={w.id === p.runId ? "run" : "queued"}
+                        style={{
+                          width: 6,
+                          height: 6,
+                          boxSizing: "border-box",
+                          borderRadius: "50%",
+                          border: `1.5px solid ${w.id === p.runId ? "var(--accent)" : "rgba(255,255,255,0.5)"}`,
+                          background: w.id === p.runId ? "var(--accent)" : "transparent",
+                          boxShadow: it.files.length + n === pos ? "0 0 0 1.5px #fff" : undefined,
+                        }}
+                      />
+                    ))}
+                  </>
+                )}
               </span>
             )}
             {file && (
@@ -962,7 +1060,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
               </button>
             )}
           </div>
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--ink-faint)", visibility: rec ? undefined : "hidden" }}>seed {rec?.seed ?? 0}</span>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--ink-faint)", visibility: (rec?.seed ?? waitSeed) !== undefined ? undefined : "hidden" }}>seed {rec?.seed ?? waitSeed ?? 0}</span>
         </div>
       )}
 
