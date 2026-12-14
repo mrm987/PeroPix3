@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { DropLine } from "../components/DropLine";
 import { useRename } from "../components/useRename";
 import { DragGhost } from "../cards/DragGhost";
+import { useDragSource } from "../cards/dragStore";
 import { BANNER_BG, bannerEmptyFill } from "../cards/banner";
 import { kindColor } from "../cards/kindColor";
 import { TYPE } from "../styles/type";
@@ -26,7 +27,7 @@ import { wheelIsOver } from "../lib/wheelAt";
 import { defaultShown, oldestFirst, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
-import { takeSrc } from "./SceneLane";
+import { sceneCardSave, takeSrc } from "./SceneLane";
 
 /** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림마다 통과 · 다시를 준다 (사용자 결정 2026-12-14,
  *  시안 `docs/review-mode-mockup.html`). 규칙은 `lib/review`, 보기 상태는 `store/review` 다.
@@ -746,6 +747,7 @@ function Section(p: SecProps) {
   const onPatch = (patch: Partial<SceneCard> & { locked?: boolean }) => useWs.getState().setCard(p.groupId, card.id, patch);
   const rename = useRename(card.name, (v) => onPatch({ name: v }));
   const grip = p.gripOf("card", card.id);
+  const startDrag = useDragSource();
   const picked = p.sec.items.filter((it) => stateOf(it.files, p.judgeOf) === "ok").length;
   /** 접어 둔 카드도 생성은 돈다 — 배너에 생성 중 · 대기 수를 적는다 */
   const waiting = p.sec.items.reduce((n, it) => n + it.waits.length, 0);
@@ -772,9 +774,11 @@ function Section(p: SecProps) {
     <div data-scene-card={card.id}>
       <div
         data-review-banner={card.id}
-        onClick={(e) => {
+        /* ★배너를 누르면 접고, 끌면 덱에 씬 세트 카드로 저장한다 (일반 모드의 배너와 같다, 사용자 지적 2026-12-14).
+             4px 문턱으로 가른다 (`useDragSource` 의 `onTap`). 손잡이는 차례 바꾸기다 */
+        onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest("button, input, [data-card-grip], [data-banner-dest]")) return;
-          onPatch({ folded: !folded });
+          startDrag(e, sceneCardSave(card), undefined, () => onPatch({ folded: !folded }));
         }}
         style={{
           position: "relative",
@@ -788,7 +792,7 @@ function Section(p: SecProps) {
           border: "1px solid var(--line)",
           overflow: "hidden",
           background: BANNER_BG,
-          cursor: "pointer",
+          cursor: "grab",
           userSelect: "none",
           opacity: p.dragId === card.id ? 0.4 : 1,
           // ★접힌 카드에 씬을 놓을 때 — 그 카드의 끝에 붙는다 (`useLaneReorder` 의 `index: -1`)

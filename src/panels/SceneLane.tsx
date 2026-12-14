@@ -20,7 +20,7 @@ import { LineHead, LINE_HEAD_H, SceneCells, SCENE_W, VERT_NAME_H } from "./Scene
 import { columnsOf, type LineDef } from "../lib/sceneLines";
 import { CardBannerButtons, iconBtn, SceneButtons, useCardLines } from "./SceneButtons";
 import { DropVeil } from "../cards/DropVeil";
-import { useDragSource, useDropZone } from "../cards/dragStore";
+import { useDragSource, useDropZone, type Dragging } from "../cards/dragStore";
 import { askThumb } from "../cards/thumbAsk";
 import { FittedImg } from "../cards/FittedImg";
 import { useThumbView } from "./PromptSections";
@@ -1064,19 +1064,7 @@ export function SceneLane() {
                 onEditName={onEditName}
                 onStepField={stepField}
                 onDragSave={(e) =>
-                  startDrag(e, {
-                    dir: "save",
-                    kind: "posesets",
-                    card: {
-                      id: "",
-                      name: card.name,
-                      color: kindColor("posesets"),
-                      // ★줄 구성도 함께 담는다 — 덱에서 꺼내 얹어도 같은 씬이어야 한다 (`lib/sceneLines`)
-                      dest: card.dest,
-                      lines: card.lines,
-                      cells: card.cells.map((c) => ({ name: c.name, blocks: c.blocks, lineBlocks: c.lineBlocks })),
-                    },
-                  }, undefined, () => setCard(tab.id, card.id, { folded: !card.folded }))
+                  startDrag(e, sceneCardSave(card), undefined, () => setCard(tab.id, card.id, { folded: !card.folded }))
                 }
                 folded={!!card.folded}
                 onFold={() => setCard(tab.id, card.id, { folded: !card.folded })}
@@ -1245,6 +1233,24 @@ export function SceneLane() {
 
     </div>
   );
+}
+
+/** 씬 카드를 덱에 **씬 세트 카드로 저장**하는 끌기 — 배너를 끌면 이것이다 (역드래그).
+ *  ★검수 화면의 배너도 같은 것을 쓴다 (`panels/ReviewGrid`). 담는 것을 두 곳에 적으면 한쪽만 낡는다 */
+export function sceneCardSave(card: SceneCard): Dragging {
+  return {
+    dir: "save",
+    kind: "posesets",
+    card: {
+      id: "",
+      name: card.name,
+      color: kindColor("posesets"),
+      // ★줄 구성도 함께 담는다 — 덱에서 꺼내 얹어도 같은 씬이어야 한다 (`lib/sceneLines`)
+      dest: card.dest,
+      lines: card.lines,
+      cells: card.cells.map((c) => ({ name: c.name, blocks: c.blocks, lineBlocks: c.lineBlocks })),
+    },
+  };
 }
 
 /** 한 장의 주소 — ★**미저장이면 파일이 없으므로 data URL 이다** (`store/previews.ts`).
