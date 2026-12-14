@@ -5,7 +5,9 @@ import { Icon } from "../components/Icon";
 import { DropLine } from "../components/DropLine";
 import { useRename } from "../components/useRename";
 import { DragGhost } from "../cards/DragGhost";
-import { useDragSource } from "../cards/dragStore";
+import { useDragSource, useDropZone } from "../cards/dragStore";
+import { DropVeil } from "../cards/DropVeil";
+import { applyCard } from "../lib/applyCard";
 import { BANNER_BG, bannerEmptyFill } from "../cards/banner";
 import { kindColor } from "../cards/kindColor";
 import { TYPE } from "../styles/type";
@@ -514,6 +516,18 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     useWs.getState().addCard(g.id);
     if (fcard) useReview.getState().setFilter(null);
   };
+  /** 덱의 씬 세트 카드를 받는 자리 — 카드 목록 칸 전체다. 놓으면 맨 아래에 씬 카드가 붙는다 (일반 모드의 씬과 같다,
+   *  `SceneLane` 의 `setDrop`. 사용자 지적 2026-12-14). 꽂는 규칙은 `lib/applyCard` 하나다 */
+  const setDrop = useDropZone({
+    id: "review-setzone",
+    kind: "posesets",
+    prio: 5,
+    onDrop: (d) => {
+      if (!d.card) return;
+      applyCard("posesets", d.card as never);
+      if (fcard) useReview.getState().setFilter(null);
+    },
+  });
   /** ★★미저장 중 통과한 그림 — 이 워크스페이스 전부다 (탭 · 씬 그룹을 가리지 않는다). 자동 저장을 끄고 검수할 때
    *  통과한 것만 한 번에 파일로 남긴다 (사용자 지시 2026-12-14). 저장 자리와 이름은 한 장씩 저장할 때와 같다 (`saveTake`) */
   const okPreviews = useMemo(() => previews.filter((x) => x.ws === ws && x.judge === "ok").map((x) => x.file), [previews, ws]);
@@ -599,6 +613,12 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
         </div>
       </div>
 
+      {/* ★씬 세트를 끌고 있으면 이 칸 전체가 어둠 위로 올라온다 (`DropVeil` 의 규칙 1, `SceneLane` 의 `boxRef` 와 같다) */}
+      <div
+        ref={setDrop.ref}
+        data-set-drop={setDrop.over ? "over" : setDrop.active ? "on" : undefined}
+        style={{ flex: 1, minHeight: 0, position: "relative", display: "flex", flexDirection: "column", ...(setDrop.active ? { zIndex: 31, background: "var(--bg)" } : {}) }}
+      >
       <div
         ref={scrollRef}
         data-review-scroll
@@ -654,6 +674,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             </button>
           </div>
         )}
+      </div>
+      {setDrop.active && <DropVeil over={setDrop.over} label={t("scenes.addCard")} name="set" />}
       </div>
 
       {lane.ghost && (dragCard || dragIt) && (
