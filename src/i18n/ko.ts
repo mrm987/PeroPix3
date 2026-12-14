@@ -741,7 +741,7 @@ export const ko: Dict = {
       editUndo: { k: "Ctrl + Z (편집 중)", v: "글 상자 안에서 되돌립니다" },
       pickMulti: { k: "Ctrl + 클릭", v: "씬에서 여러 장을 고릅니다" },
       pickRange: { k: "Shift + 클릭", v: "범위로 고릅니다" },
-      pickDelete: { k: "Delete / Backspace", v: "고른 장을 휴지통으로 보냅니다" },
+      pickDelete: { k: "Delete", v: "고른 장을 휴지통으로 보냅니다" },
       pickStar: { k: "S", v: "고른 장의 별표를 켜고 끕니다 (안 골랐으면 보고 있는 장)" },
       pickSave: { k: "Enter", v: "보고 있는 저장 안 된 그림을 파일로 저장합니다" },
       pickClear: { k: "Esc", v: "고른 것을 풉니다" },

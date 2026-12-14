@@ -713,7 +713,7 @@ export const ja: Dict = {
       editUndo: { k: "Ctrl + Z（編集中）", v: "テキストボックス内で元に戻します" },
       pickMulti: { k: "Ctrl + クリック", v: "シーン列で複数の画像を選びます" },
       pickRange: { k: "Shift + クリック", v: "範囲で選びます" },
-      pickDelete: { k: "Delete / Backspace", v: "選んだ画像をごみ箱へ送ります" },
+      pickDelete: { k: "Delete", v: "選んだ画像をごみ箱へ送ります" },
       pickStar: { k: "S", v: "選んだ画像の星を付けたり外したりします (選んでいなければ表示中の画像)" },
       pickSave: { k: "Enter", v: "表示中の未保存の画像をファイルに保存します" },
       pickClear: { k: "Esc", v: "選択を解除します" },

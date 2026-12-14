@@ -716,7 +716,7 @@ export const en = {
       editUndo: { k: "Ctrl + Z (while editing)", v: "Undo inside the text box" },
       pickMulti: { k: "Ctrl + click", v: "Picks several images in the scene lane" },
       pickRange: { k: "Shift + click", v: "Picks a range" },
-      pickDelete: { k: "Delete / Backspace", v: "Sends the picked images to the trash" },
+      pickDelete: { k: "Delete", v: "Sends the picked images to the trash" },
       pickStar: { k: "S", v: "Toggles the star on the picked images (or the one you are viewing)" },
       pickSave: { k: "Enter", v: "Saves the unsaved image you are viewing to a file" },
       pickClear: { k: "Esc", v: "Clears the pick" },

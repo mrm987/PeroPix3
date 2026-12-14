@@ -520,7 +520,8 @@ export function SceneLane() {
           .catch((err) => toast(String(err), "warn"));
         return;
       }
-      if (e.key === "Delete" || e.key === "Backspace") {
+      // ★Backspace 로는 안 지운다 (사용자 지시 2026-12-14). Delete 하나다
+      if (e.key === "Delete") {
         /* ★★고른 **한 장**도 Del 로 지운다 (사용자 지시 2026-08-19), 여러 장을 골랐으면
            **전부**. 지운 뒤에는 **오른쪽 장**으로 옮겨 간다 (없으면 왼쪽) — 줄은 최신이
            왼쪽이라 오른쪽이 '그 다음으로 옛것'이다.
