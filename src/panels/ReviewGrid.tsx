@@ -271,7 +271,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     const f = useSceneFocus.getState();
     f.setPicked([]);
     f.focus(it.cell.id, file);
-    removeTakes();
+    // ★되돌리면 카드도 지운 그림을 다시 보인다 (`removeTakes` 의 ★★주)
+    removeTakes({ onUndo: (back) => useReview.getState().setShown(it.cell.id, back) });
     useSceneFocus.getState().focus(it.cell.id, next);
     useReview.getState().setShown(it.cell.id, next);
   };
@@ -296,11 +297,13 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     useReview.getState().setLb(true);
   };
   const lbRemove = () => {
-    if (!focusFile) return;
+    if (!focusFile || !focusCell) return;
     const p = lbList.findIndex((x) => x.f === focusFile);
     const next = lbList[p + 1] ?? lbList[p - 1];
+    const cell = focusCell;
     useSceneFocus.getState().setPicked([]);
-    removeTakes();
+    // ★되돌리면 라이트박스와 카드가 지운 그림을 다시 보인다 (`removeTakes` 의 ★★주)
+    removeTakes({ onUndo: (back) => useReview.getState().setShown(cell, back) });
     if (next) show(next.it, next.f);
     else useReview.getState().setLb(false);
   };
@@ -339,8 +342,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   };
 
   /** 키 · 휠 처리가 보는 지금 값 — 매달린 listener 는 한 번뿐이라 여기서 꺼내 쓴다 */
-  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile });
-  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile };
+  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove });
+  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove };
 
   /* ★★탭을 옮기면 그 탭 몫으로 담고 돌아오면 되살린다 — 씬(`SceneLane`)과 같은 규칙이다. 검수에서는 씬이 안 떠 있어
        여기서 한다. ★처음 뜰 때는 놓지 않는다 (일반과 검수를 오가도 고른 씬이 남는다) */
@@ -400,7 +403,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     if (box && el) glideTo(box, el, () => flash(el));
   }, [ping]);
 
-  /* 키 — 1 통과 · 2 다시 · ← → 씬(라이트박스면 그림) · Enter 크게 보기 · Esc 닫기 · Ctrl+Z 되돌리기.
+  /* 키 — 1 통과 · 2 다시 · ← → 씬(라이트박스면 그림) · Enter 크게 보기 · Esc 닫기 · Del 라이트박스의 그림 지우기 · Ctrl+Z 되돌리기.
      ★씬이 안 떠 있으므로 `Ctrl+Z` 의 임자는 여기다 (`SceneLane` 의 ★★주: 두 곳에서 매달면 두 걸음이 되돌아간다) */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -429,6 +432,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
         } else if (e.key === "Escape") {
           e.preventDefault();
           useReview.getState().setLb(false);
+        } else if (e.key === "Delete" && L.focusFile) {
+          // ★보고 있는 한 장을 휴지통으로 (아래 줄의 삭제 버튼과 같은 것, 사용자 지시 2026-12-14)
+          e.preventDefault();
+          L.lbRemove();
         }
         return;
       }

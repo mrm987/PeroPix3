@@ -316,7 +316,8 @@ type S = {
    *    (사용자 지시 2026-08-22 로 전역 로그 하나가 됐다 — `lib/undo` 머리 ★★주). */
   restoreStars: (before: string[]) => void;
   /** 휴지통에서 **도로 꺼낸다** — `deleteFiles` 의 되돌리기. 줄도 도로 넣는다 (`before` 의 차례로). */
-  restoreFiles: (trashed: TrashEntry[], before: Rec[]) => Promise<void>;
+  /** 돌려주는 것은 되살린 자리 (`옛 경로 → 새 경로`, 같은 이름이 생겼으면 번호가 붙는다). 그 사이 워크스페이스를 옮겼으면 `null` */
+  restoreFiles: (trashed: TrashEntry[], before: Rec[]) => Promise<Map<string, string> | null>;
   /** 별표를 켜고 끈다 (씬 히스토리) — ★갤러리의 별표와 다른 자리다 */
   toggleStar: (file: string) => void;
   isStarred: (file: string) => boolean;
@@ -360,8 +361,9 @@ type S = {
    *  비우는 것은 앱을 켤 때 (24시간 지난 것) — `backend/trash.py` 머리 주석. */
   deleteFiles: (
     files: string[],
-    /** `also` — 같은 되돌리기 한 걸음에 함께 되살릴 것 (함께 지운 미저장 그림, `lib/sceneTakes.removeTakes`) */
-    opts?: { undo?: boolean; also?: () => void },
+    /** `also` — 같은 되돌리기 한 걸음에 함께 되살릴 것 (함께 지운 미저장 그림, `lib/sceneTakes.removeTakes`).
+     *  `after` — 되돌리기로 파일이 돌아온 후에 부른다. 옛 경로를 되살린 경로로 바꾸는 함수를 받는다 (보던 그림을 되돌린다) */
+    opts?: { undo?: boolean; also?: () => void; after?: (renamed: (file: string) => string) => void },
   ) => Promise<void>;
   /** 화면이 그림을 못 읽었다 — **정말 없으면** 그 장을 목록에서 뺀다 (`forgetMissing` 의 ★★주) */
   forgetMissing: (file: string) => Promise<void>;
@@ -1527,14 +1529,14 @@ export const useWs = create<S>((set, get) => ({
 
   async restoreFiles(trashed, before) {
     const ws = get().current;
-    if (!ws || !trashed.length) return;
+    if (!ws || !trashed.length) return null;
     /* ★그 사이 같은 이름이 생겼으면 휴지통 쪽이 번호를 붙여 꺼낸다 (`trash.restore_at`) — `pairs` 가
        어디로 갔는지 알려 주므로 줄과 별표를 **새 이름으로** 따라 보낸다 */
     const r = await api<{ pairs: { file: string; to: string }[] }>(
       `/api/workspaces/${encodeURIComponent(ws)}/restore`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ entries: trashed }) },
     );
-    if (get().current !== ws) return;
+    if (get().current !== ws) return null;
     const to = new Map(r.pairs.map((p) => [p.file, p.to]));
     const cur = get().records;
     const have = new Set(cur.map((x) => x.file));
@@ -1552,6 +1554,7 @@ export const useWs = create<S>((set, get) => ({
       set({ spec: { ...spec, selection: { ...spec.selection, starred: starred.map((f) => to.get(f) ?? f), judge } } });
       queueSave(get);
     }
+    return to;
   },
 
   /** 「새 탭으로 복제」 — 그림 한 장과 **그 그림의 설정**만 담은 새 탭을 만들고 그리로 옮긴다.
@@ -1799,9 +1802,10 @@ export const useWs = create<S>((set, get) => ({
        이미 없어 **갈 자리 없는 그림**이 된다 (`removeAt` 의 ★★주).
        ★그림 자체는 휴지통에 있으므로 24시간 안에 꺼낼 수 있다 — 잃는 것은 없다. */
     if (opts.undo !== false)
-      pushUndo(t("common.undoImages"), () => {
+      pushUndo(t("common.undoImages"), async () => {
         opts.also?.();
-        void get().restoreFiles(r.moved, before);
+        const to = await get().restoreFiles(r.moved, before);
+        if (to) opts.after?.((f) => to.get(f) ?? f);
       });
   },
 
