@@ -196,11 +196,17 @@ const saving = new Map<string, Promise<string>>();
 
 async function saveTakeOnce(file: string): Promise<string> {
   const starred = !!previewOf(file)?.starred;
+  const judge = previewOf(file)?.judge;
   const rec = await usePreviews.getState().save(file);
   const ws = useWs.getState();
   ws.addRecord(rec);
   // ★별표를 옮겨 적는 것은 되돌리기 목록에 안 넣는다 — 사용자가 켠 별표가 아니라 이미 켜 둔 것이 따라가는 것이다
   if (starred) ws.restoreStars([...(useWs.getState().spec?.selection.starred ?? []), rec.file]);
+  /* ★검수 판정도 같다. `addRecord` 가 「새로」를 붙였을 수 있으므로 미리보기의 판정으로 덮는다 (없으면 뗀다) */
+  {
+    const { [rec.file]: _old, ...rest } = useWs.getState().spec?.selection.judge ?? {};
+    if (judge || _old) ws.restoreJudge(judge ? { ...rest, [rec.file]: judge } : rest);
+  }
   const f = useSceneFocus.getState();
   if (f.picked.includes(file)) f.setPicked(f.picked.map((x) => (x === file ? rec.file : x)));
   if (f.file === file) f.focus(f.cell, rec.file);

@@ -15,9 +15,9 @@ import { makeBlock, parseSegs, type Block } from "../lib/blocks";
 import { liftCardLock, lockCard, wrapSetTabInCard } from "../lib/sceneCards";
 import { adoptCell, joinCell, legacyDest, splitCells, type LinedCell, type LineDef } from "../lib/sceneLines";
 export { takesOf, takesOfScene, dedupeByFile, type Rec } from "../lib/takes";
-import { dedupeByFile, takesOf } from "../lib/takes";
+import { dedupeByFile, takesOf, takesOfScene } from "../lib/takes";
 import type { Rec } from "../lib/takes";
-import { isPreviewFile, previewOf, usePreviews } from "./previews";
+import { isPreviewFile, onPreviewArrival, previewOf, usePreviews, withPreviews } from "./previews";
 import { moveTo } from "../lib/moveTo";
 import { carryDocs } from "../lib/carryEditor";
 import { planDelete, type DelPlan, type DelTarget } from "../lib/delPlan";
@@ -84,7 +84,12 @@ export type Slot = {
   /** 접어 두면 머리만 남는다 (블록과 같은 규칙) */
   open?: boolean;
   locked?: boolean;
+  /** 검수 코멘트 — 씬에 하나다. 다시로 판정한 그림이 있을 때 보인다 (`panels/ReviewGrid`). 복제하면 따라가지 않는다 */
+  comment?: string;
 };
+
+/** 검수 판정 — `ok` 선택 · `ng` 다시 · `new` 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`) */
+export type Judge = "ok" | "ng" | "new";
 
 /** 옛 슬롯을 블록으로 — ★칸 하나는 **블록 하나**다 (`slotBlock`, 2026-08-20).
  *
@@ -267,7 +272,11 @@ export type Spec = {
    *  ★★**지운 그림의 목록(`deleted`)은 걷었다** (사용자 결정 2026-08-28). 「파일이 없다」는 사실을
    *    경로로 베껴 적은 것이라 spec 이 덮어써지면 손으로 다시 채워야 했다 — 지금은 서버가 파일이
    *    없는 줄을 목록에서 빼고 준다 (`Store.live_records`). 옛 파일의 것은 `migrate` 가 뗀다. */
-  selection: { starred?: string[] };
+  selection: {
+    starred?: string[];
+    /** ★검수 판정 — 별표처럼 **경로로** 적는다. 그래서 경로가 바뀌는 자리(개명 · 되살리기 · 옮기기)마다 함께 옮긴다 */
+    judge?: Record<string, Judge>;
+  };
   /** ★★**이 워크스페이스가 쓰는 NAI 계정** (사용자 결정 2026-09-02). 잔액·요금·큐 차선이 전부 이것을
    *  따른다 (`store/accounts`). 없거나 지워진 계정이면 **첫 계정**이다 — 옛 워크스페이스는 값이 없다.
    *  ★큐는 **넣을 때의 계정**을 들고 간다 — 여기를 바꿔도 이미 넣은 것은 안 옮겨진다 (1안). */
@@ -311,6 +320,14 @@ type S = {
   /** 별표를 켜고 끈다 (씬 히스토리) — ★갤러리의 별표와 다른 자리다 */
   toggleStar: (file: string) => void;
   isStarred: (file: string) => boolean;
+  /** 검수 판정 (미저장 그림은 그 그림에 붙는다) */
+  judgeOf: (file: string) => Judge | undefined;
+  /** 선택(`ok`) · 다시(`ng`)를 준다. 같은 판정을 다시 주면 지운다. `Ctrl+Z` 로 되돌린다 */
+  setJudge: (files: string[], v: "ok" | "ng") => void;
+  /** 판정을 그때 상태로 되돌린다 — 되돌리기 로그가 담아 둔 길이다 */
+  restoreJudge: (before: Record<string, Judge>) => void;
+  /** 「새로」 표시를 뗀다 (판정은 아니다 — 되돌리기 목록에 안 넣는다, `lib/review` 의 `clearFresh`) */
+  clearNew: (files: string[]) => void;
   /** 「새 탭으로 복제」 — 그림 한 장을 **씬 하나짜리 새 탭**으로 옮긴다 (원본은 그대로).
    *  돌려주는 것은 그림이 앉은 자리(새 파일 · 그 씬의 id). 만들 수 없으면 null.
    *
@@ -446,6 +463,40 @@ let stars: { of: string[] | undefined; files: Set<string> } = { of: undefined, f
 function starSet(list: string[] | undefined): Set<string> {
   if (stars.of !== list) stars = { of: list, files: new Set(list) };
   return stars.files;
+}
+
+/** 경로로 적힌 판정을 새 경로로 — 바뀐 것이 없으면 그대로 돌려준다 */
+function moveJudge(m: Record<string, Judge> | undefined, moves: Map<string, string>): Record<string, Judge> | undefined {
+  if (!m || !Object.keys(m).some((k) => moves.has(k))) return m;
+  return Object.fromEntries(Object.entries(m).map(([k, v]) => [moves.get(k) ?? k, v]));
+}
+
+/** 판정을 고친 spec — `null` 은 지운다 */
+function withJudge(spec: Spec, patch: Record<string, Judge | null>): Spec {
+  const next = { ...(spec.selection.judge ?? {}) };
+  for (const [f, v] of Object.entries(patch)) {
+    if (v) next[f] = v;
+    else delete next[f];
+  }
+  return { ...spec, selection: { ...spec.selection, judge: next } };
+}
+
+/** ★★판정한 그림이 있는 씬에 새 그림이 들어왔나 — 그러면 그 그림은 「새로」(`new`)다 (`lib/review`).
+ *  생성 버튼 · 조수 · MCP 어느 길로 뽑았든 그림이 들어오는 자리는 여기(`addRecord`)와 미저장 그림(`previews.add`)뿐이라
+ *  두 곳에서 본다. 판정한 그림이 하나도 없는 씬은 표시하지 않는다 (처음 뽑은 그림은 어차피 다 미판정이다) */
+function landsInJudged(r: Rec): boolean {
+  const s = useWs.getState();
+  const g = s.spec?.sceneGroups.find((x) => x.id === r.scene_group_id);
+  if (g?.kind !== "sceneGroup") return false;
+  const cells = allCells(g);
+  const cell = cells.find((c) => c.id === r.cell_id);
+  if (!cell) return false;
+  const all = withPreviews(s.records, s.current, usePreviews.getState().items);
+  return takesOfScene(all, g, cells, cell).some((x) => {
+    if (x.file === r.file) return false;
+    const j = s.judgeOf(x.file);
+    return j === "ok" || j === "ng";
+  });
 }
 
 /** 탭이 다른 워크스페이스로 **옮겨지는 중**인 워크스페이스 이름 — 그동안 그 spec 의 자동 저장을 멈춘다
@@ -786,8 +837,8 @@ async function runRenumber(
       ),
       spec: {
         ...now,
-        // ★별표는 경로로 적혀 있다 — 안 옮기면 조용히 풀린다
-        selection: { ...sel, starred: (sel.starred ?? []).map((f) => moves.get(f) ?? f) },
+        // ★별표 · 검수 판정은 경로로 적혀 있다 — 안 옮기면 조용히 풀린다
+        selection: { ...sel, starred: (sel.starred ?? []).map((f) => moves.get(f) ?? f), judge: moveJudge(sel.judge, moves) },
       },
     });
     /* ★★보던 장·고른 장도 경로로 적혀 있다 (사용자 지적 2026-10-12: 조수가 `apply` 로 씬 이름을 바꾸자
@@ -978,7 +1029,7 @@ function migrate(spec: Spec): Spec {
      뗀다 — 두면 수십 KB 를 저장마다 끌고 다닌다. */
   let selection = spec.selection ?? { starred: [] };
   if ("deleted" in selection) {
-    selection = { starred: selection.starred ?? [] };
+    selection = { starred: selection.starred ?? [], ...(selection.judge ? { judge: selection.judge } : null) };
     changed = true;
   }
   return changed ? { ...spec, sceneGroups: sets2, tabs: tabList, activeTab, activeSceneGroup, selection } : spec;
@@ -1374,7 +1425,15 @@ export const useWs = create<S>((set, get) => ({
     //   실측(2026-08-03): 6장짜리 탭에서 React 가 `key` 중복을 6건 뱉었다.
     const cur = get().records;
     const at = cur.findIndex((x) => x.file === r.file);
-    if (at < 0) return set({ records: [...cur, r] });
+    if (at < 0) {
+      set({ records: [...cur, r] });
+      const spec = get().spec;
+      if (spec && landsInJudged(r)) {
+        set({ spec: withJudge(spec, { [r.file]: "new" }) });
+        queueSave(get);
+      }
+      return;
+    }
     const old = cur[at];
     if (old.ts === r.ts && old.seed === r.seed) return; // 같은 그림 — 그대로 둔다
 
@@ -1389,8 +1448,10 @@ export const useWs = create<S>((set, get) => ({
     const spec = get().spec;
     if (!spec) return;
     const starred = spec.selection.starred ?? [];
-    if (!starred.includes(r.file)) return;
-    set({ spec: { ...spec, selection: { ...spec.selection, starred: starred.filter((f) => f !== r.file) } } });
+    // ★검수 판정도 옛 그림의 것이다 — 떼고, 새 그림으로서 다시 본다
+    const fresh = landsInJudged(r) ? "new" : null;
+    if (!starred.includes(r.file) && (spec.selection.judge?.[r.file] ?? null) === fresh) return;
+    set({ spec: withJudge({ ...spec, selection: { ...spec.selection, starred: starred.filter((f) => f !== r.file) } }, { [r.file]: fresh }) });
     queueSave(get);
   },
 
@@ -1418,6 +1479,41 @@ export const useWs = create<S>((set, get) => ({
     });
     if (!real.length) return;
     set({ spec: { ...spec, selection: { ...spec.selection, starred: next } } });
+    queueSave(get);
+  },
+
+  setJudge(files, v) {
+    const spec = get().spec;
+    if (!spec || files.length === 0) return;
+    // ★미저장 그림은 경로가 없어 판정을 그 그림(메모리)에 붙인다 — 저장하면 `saveTake` 가 옮겨 적는다
+    const pv = files.filter(isPreviewFile);
+    const real = files.filter((f) => !isPreviewFile(f));
+    const before = spec.selection.judge ?? {};
+    const pvBack = pv.length ? usePreviews.getState().judge(pv, v) : null;
+    pushUndo(t("common.undoJudge"), () => {
+      pvBack?.();
+      if (real.length) get().restoreJudge(before);
+    });
+    if (!real.length) return;
+    set({ spec: withJudge(spec, Object.fromEntries(real.map((f) => [f, before[f] === v ? null : v]))) });
+    queueSave(get);
+  },
+
+  restoreJudge(before) {
+    const spec = get().spec;
+    if (!spec) return;
+    set({ spec: { ...spec, selection: { ...spec.selection, judge: before } } });
+    queueSave(get);
+  },
+
+  clearNew(files) {
+    const pv = files.filter(isPreviewFile);
+    if (pv.length) usePreviews.getState().clearNew(pv);
+    const spec = get().spec;
+    const m = spec?.selection.judge ?? {};
+    const real = files.filter((f) => !isPreviewFile(f) && m[f] === "new");
+    if (!spec || !real.length) return;
+    set({ spec: withJudge(spec, Object.fromEntries(real.map((f) => [f, null]))) });
     queueSave(get);
   },
 
@@ -1450,8 +1546,10 @@ export const useWs = create<S>((set, get) => ({
     set({ records: [...back, ...cur.filter((x) => !inBefore.has(x.file))] });
     const spec = get().spec;
     const starred = spec?.selection.starred ?? [];
-    if (spec && starred.some((f) => to.has(f) && to.get(f) !== f)) {
-      set({ spec: { ...spec, selection: { ...spec.selection, starred: starred.map((f) => to.get(f) ?? f) } } });
+    const moved = new Map([...to].filter(([a, b]) => a !== b));
+    const judge = moveJudge(spec?.selection.judge, moved);
+    if (spec && (starred.some((f) => moved.has(f)) || judge !== spec.selection.judge)) {
+      set({ spec: { ...spec, selection: { ...spec.selection, starred: starred.map((f) => to.get(f) ?? f), judge } } });
       queueSave(get);
     }
   },
@@ -1714,6 +1812,8 @@ export const useWs = create<S>((set, get) => ({
   /** ★`?? []` — 별표가 없던 시절에 저장된 워크스페이스에는 이 칸이 아예 없다 */
   isStarred: (file) =>
     isPreviewFile(file) ? !!previewOf(file)?.starred : starSet(get().spec?.selection.starred).has(file),
+
+  judgeOf: (file) => (isPreviewFile(file) ? previewOf(file)?.judge : get().spec?.selection.judge?.[file]),
 
   activeSceneGroup: () => get().spec?.sceneGroups.find((t) => t.id === get().spec!.activeSceneGroup),
 
@@ -2143,8 +2243,9 @@ export const useWs = create<S>((set, get) => ({
     // ★발급기가 없는 옛 탭은 지금 있는 최대 번호 + 1 부터 이어 받는다.
     //   ★탭 전체에서 센다 — 카드마다 세면 두 카드가 같은 번호를 갖는다
     const seq = tab.cellSeq ?? maxCellNum(allCells(tab)) + 1;
+    // ★검수 코멘트는 그 씬의 것이라 복제에 따라가지 않는다
     const cell: Slot = opts.from
-      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name }
+      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name, comment: undefined }
       : {
           id: `c${seq}`,
           /* ★★이름 규칙은 **모든 층이 같다** (사용자 지시 2026-08-27) — 「새 씬」이고,
@@ -2374,3 +2475,6 @@ export const scheduleSave = () => queueSave(useWs.getState as () => S);
 /** 밀린 저장을 지금 쓴다 — 생성을 큐에 넣기 직전에 부른다. 서버는 그림이 앉을 자리를 **파일의 설정**으로 확인하므로
  *  (`server._place_error`), 방금 만든 탭·씬 그룹·씬이 아직 안 써졌으면 「그런 자리가 없다」로 거절된다 */
 export const flushWorkspaceSave = () => flushSave(useWs.getState as () => S);
+
+/* ★미저장 그림이 들어올 때도 「새로」를 본다 (`landsInJudged`). previews 가 이 파일을 부르면 순환이라 여기서 건다 */
+onPreviewArrival((take) => take.ws === useWs.getState().current && landsInJudged(take));

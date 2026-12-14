@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/backend";
 import { localTs, type Rec } from "../lib/takes";
 import type { Dropped } from "../lib/dropImages";
+import type { Judge } from "./workspace";
 
 /** **미저장 그림** — 「자동 저장」을 껐을 때 나온 결과 (v2 `auto_save` 이식 2026-08-18).
  *
@@ -54,6 +55,8 @@ export type PreviewTake = Rec & {
   /** 별표 — 저장된 그림은 `selection.starred` 에 경로로 적히지만 이것에는 경로가 없어 여기 든다.
    *  「저장」하면 `saveTake` 가 새 경로로 옮겨 적는다. */
   starred?: boolean;
+  /** 검수 판정 — 별표와 같은 까닭으로 여기 든다. 「저장」하면 `saveTake` 가 새 경로로 옮겨 적는다 */
+  judge?: Judge;
 };
 
 type S = {
@@ -67,9 +70,19 @@ type S = {
   discard: (files: string[]) => () => void;
   /** 여러 장의 별표를 켜고 끄고 **도로 되돌리는 함수**를 돌려준다 (`workspace.setStars` 의 되돌리기) */
   star: (files: string[], on: boolean) => () => void;
+  /** 여러 장에 선택 · 다시를 준다 (같은 판정이면 지운다). 되돌리는 함수를 돌려준다 (`workspace.setJudge`) */
+  judge: (files: string[], v: "ok" | "ng") => () => void;
+  /** 「새로」 표시를 뗀다 (`workspace.clearNew`) */
+  clearNew: (files: string[]) => void;
   /** **파일로 저장** — 보통 생성과 같은 이름 규칙을 쓴다 (`/api/save-preview`).
    *  성공하면 그 미리보기는 목록에서 빠지고, 진짜 레코드가 그 자리를 잇는다. */
   save: (file: string) => Promise<Rec>;
+};
+
+/** 미저장 그림이 들어올 때 「새로」로 표시할지 묻는 곳 — `workspace` 가 건다 (이 파일이 그쪽을 부르면 순환이다) */
+let arrival: ((take: PreviewTake) => boolean) | null = null;
+export const onPreviewArrival = (fn: (take: PreviewTake) => boolean) => {
+  arrival = fn;
 };
 
 let seq = 1;
@@ -100,6 +113,7 @@ export const usePreviews = create<S>((set, get) => ({
         exclude_slot_number: !!m.exclude_slot_number,
       },
     };
+    if (arrival?.(take)) take.judge = "new";
     set({ items: [...get().items, take] });
     return take;
   },
@@ -124,6 +138,19 @@ export const usePreviews = create<S>((set, get) => ({
     const before = new Map(get().items.filter((x) => touched.has(x.file)).map((x) => [x.file, !!x.starred]));
     set({ items: get().items.map((x) => (touched.has(x.file) ? { ...x, starred: on } : x)) });
     return () => set({ items: get().items.map((x) => (before.has(x.file) ? { ...x, starred: before.get(x.file) } : x)) });
+  },
+
+  judge(files, v) {
+    const touched = new Set(files);
+    const before = new Map(get().items.filter((x) => touched.has(x.file)).map((x) => [x.file, x.judge]));
+    set({ items: get().items.map((x) => (touched.has(x.file) ? { ...x, judge: x.judge === v ? undefined : v } : x)) });
+    return () => set({ items: get().items.map((x) => (before.has(x.file) ? { ...x, judge: before.get(x.file) } : x)) });
+  },
+
+  clearNew(files) {
+    const touched = new Set(files);
+    if (!get().items.some((x) => touched.has(x.file) && x.judge === "new")) return;
+    set({ items: get().items.map((x) => (touched.has(x.file) && x.judge === "new" ? { ...x, judge: undefined } : x)) });
   },
 
   async save(file) {

@@ -1,0 +1,1326 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { t as tr, useI18n } from "../i18n";
+import { Icon } from "../components/Icon";
+import { DropLine } from "../components/DropLine";
+import { useRename } from "../components/useRename";
+import { DragGhost } from "../cards/DragGhost";
+import { BANNER_BG, bannerEmptyFill } from "../cards/banner";
+import { kindColor } from "../cards/kindColor";
+import { TYPE } from "../styles/type";
+import { useGen } from "../store/gen";
+import { usePrompt } from "../store/prompt";
+import { isGenerateKey, useUi } from "../store/ui";
+import { usePreviews, withPreviews, isPreviewFile } from "../store/previews";
+import { useReview } from "../store/review";
+import { useSceneFocus } from "../store/sceneFocus";
+import { toast, useToast } from "../store/toast";
+import { allCells, takesOfScene, useWs, type Judge, type Rec, type SceneCard, type Slot } from "../store/workspace";
+import { observeSize, onEveryWindow, queryAnyWindow, useWin } from "../lib/floatWin";
+import { useLaneReorder, type LaneDrop } from "../lib/useReorder";
+import { columnsOf } from "../lib/sceneLines";
+import { removeTakes } from "../lib/sceneTakes";
+import { clearUndo, undoLast } from "../lib/undo";
+import { wheelIsOver } from "../lib/wheelAt";
+import { defaultShown, oldestFirst, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
+import { DestName, SceneCells } from "./SceneCells";
+import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
+import { takeSrc } from "./SceneLane";
+
+/** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림마다 선택 · 다시를 준다 (사용자 결정 2026-12-14,
+ *  시안 `docs/review-mode-mockup.html`). 규칙은 `lib/review`, 보기 상태는 `store/review` 다.
+ *
+ *  ★씬 영역과 큰 그림 자리를 **통째로 바꾼다** (`Canvas` 의 `SceneStage`). 프롬프트 패널 · 생성 버튼 · 카드덱은 그대로다.
+ *  ★고른 씬 · 라이트박스에 띄운 그림은 `sceneFocus` 다 — 일반으로 돌아가도 같은 씬을 보고 있다.
+ *  ★카드에는 그림이 **한 장만** 보인다. 그림 위에서 휠을 돌리면 그 씬의 다른 그림으로 바뀐다 (사용자 지시 2026-12-14). */
+
+type Item = { card: SceneCard; cell: Slot; recs: Rec[]; files: string[]; no: number; index: number };
+type Sec = { card: SceneCard; items: Item[] };
+type JudgeOf = (f: string) => Judge | undefined;
+type LbProps = { dims: { w: number; h: number } | null; onRemove: () => void };
+
+/** 카드 · 라이트박스 그림 판의 비율 — 생성 해상도를 따른다 (그림은 잘리지 않게 담는다) */
+const ratioOf = (r: number) => Math.min(16 / 9, Math.max(9 / 16, r || 1));
+const pad3 = (n: number) => String(n).padStart(3, "0");
+
+/** 카드에 보일 그림 — 고른 것이 아직 그 씬에 있으면 그것, 아니면 `defaultShown` */
+const shownOf = (it: Item, shown: Record<string, string>, judgeOf: JudgeOf): string | null => {
+  const s = shown[it.cell.id];
+  return s && it.files.includes(s) ? s : defaultShown(it.files, judgeOf);
+};
+
+/** ★같은 안내는 겹쳐 쌓지 않는다 — 끝에서 미판정 찾기를 거듭 눌러도 토스트가 하나다 (사용자 지시 2026-12-14) */
+let lastNote: { text: string; id: number } | null = null;
+function note(text: string) {
+  if (lastNote?.text === text) useToast.getState().drop(lastNote.id);
+  lastNote = { text, id: toast(text, "ok", undefined, 2400) };
+}
+
+/** 미판정 찾기의 강조 — ★번지지 않는 테두리와 옅은 덮개가 **한 번** 켜졌다 사라진다 (`globals.css` 의 `review-hit`) */
+const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+function flash(el: HTMLElement) {
+  el.removeAttribute("data-review-ping");
+  void el.offsetWidth;
+  el.setAttribute("data-review-ping", "");
+  const prev = flashTimers.get(el);
+  if (prev) clearTimeout(prev);
+  flashTimers.set(el, setTimeout(() => el.removeAttribute("data-review-ping"), 1250));
+}
+
+/** ★찾아간 카드를 가운데로 **빠르게 굴려 온다** — 즉시 옮기지 않는다 (사용자 지시 2026-12-14). 다 오면 `done` */
+const glides = new WeakMap<HTMLElement, number>();
+function glideTo(box: HTMLElement, el: HTMLElement, done: () => void) {
+  const win = box.ownerDocument.defaultView ?? window;
+  const r = el.getBoundingClientRect();
+  const bb = box.getBoundingClientRect();
+  const to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + (r.top - bb.top) - (bb.height - r.height) / 2));
+  const from = box.scrollTop;
+  const dist = to - from;
+  const prev = glides.get(box);
+  if (prev) win.cancelAnimationFrame(prev);
+  if (Math.abs(dist) < 2) return done();
+  const dur = Math.min(320, 140 + Math.abs(dist) * 0.08);
+  const t0 = win.performance.now();
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / dur);
+    box.scrollTop = from + dist * (1 - Math.pow(1 - k, 3));
+    if (k < 1) glides.set(box, win.requestAnimationFrame(step));
+    else {
+      glides.delete(box);
+      done();
+    }
+  };
+  glides.set(box, win.requestAnimationFrame(step));
+}
+
+/** 「일반 | 검수」 전환 — 큰 그림 자리의 왼쪽 위(`overlay`)와 검수의 필터 줄 맨 앞에 선다 */
+export function ReviewSwitch({ overlay }: { overlay?: boolean }) {
+  const t = useI18n((s) => s.t);
+  const on = useUi((u) => u.review);
+  const seg = (v: boolean, label: string) => (
+    <button
+      data-review-switch={v ? "review" : "normal"}
+      data-on={on === v ? "" : undefined}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (on !== v) useUi.getState().setReview(v);
+      }}
+      style={{
+        padding: "4px 11px",
+        fontSize: "var(--text-xs)",
+        whiteSpace: "nowrap",
+        color: on === v ? "var(--accent-ink)" : "var(--ink-soft)",
+        background: on === v ? "var(--accent-bg)" : "transparent",
+        fontWeight: on === v ? "var(--w-semi)" : "var(--w-normal)",
+      }}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      data-review-switcher
+      style={{
+        display: "flex",
+        flex: "none",
+        border: "1px solid var(--line)",
+        borderRadius: 7,
+        overflow: "hidden",
+        background: "var(--panel)",
+        ...(overlay ? { position: "absolute" as const, left: 10, top: 8, zIndex: 3 } : null),
+      }}
+    >
+      {seg(false, t("review.normal"))}
+      {seg(true, t("review.review"))}
+    </div>
+  );
+}
+
+/** 위 줄 탭 이름 옆의 선택 수 — 검수일 때만. 씬이 전부 선택이면 「전부 선택」 */
+export function TabTally({ tabId }: { tabId: string }) {
+  const t = useI18n((s) => s.t);
+  const on = useReviewOn();
+  const records = useWs((s) => s.records);
+  const ws = useWs((s) => s.current);
+  useWs((s) => s.spec);
+  const previews = usePreviews((s) => s.items);
+  if (!on) return null;
+  const { ok, n } = tabTally(tabId, withPreviews(records, ws, previews));
+  if (!n) return null;
+  return (
+    <small
+      data-review-tally={ok === n ? "all" : ""}
+      style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-normal)", color: ok === n ? "var(--ok)" : "var(--ink-faint)" }}
+    >
+      {ok === n ? t("review.allPicked") : `${ok}/${n}`}
+    </small>
+  );
+}
+
+/** 검수 화면 — 필터 줄 + 씬 카드마다 배너와 카드 격자 + 라이트박스.
+ *  `actions` 는 라이트박스의 그림 아래 버튼 줄이다 (큰 그림 아래 줄과 같은 것, `Canvas` 의 `SceneActions`). */
+export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactNode }) {
+  const t = useI18n((s) => s.t);
+  const win = useWin();
+  const ws = useWs((s) => s.current);
+  const spec = useWs((s) => s.spec);
+  const records = useWs((s) => s.records);
+  const previews = usePreviews((s) => s.items);
+  const base = useGen((g) => g.base);
+  const ratio = ratioOf(useGen((g) => g.params.width / g.params.height));
+  const charsAll = usePrompt((s) => s.chars);
+  const chars = useMemo(() => charsAll.filter((c) => c.on), [charsAll]);
+  const shown = useReview((s) => s.shown);
+  const lb = useReview((s) => s.lb);
+  const editing = useReview((s) => s.editing);
+  const editH = useReview((s) => s.editH);
+  const typing = useReview((s) => s.typing);
+  const more = useReview((s) => s.more);
+  const filter = useReview((s) => s.filter);
+  const ping = useReview((s) => s.ping);
+  const focusCell = useSceneFocus((s) => s.cell);
+  const focusFile = useSceneFocus((s) => s.file);
+  const judgeOf = useWs.getState().judgeOf;
+
+  const group = spec?.sceneGroups.find((x) => x.id === spec.activeSceneGroup);
+  const g = group?.kind === "sceneGroup" ? group : null;
+  const all = useMemo(() => withPreviews(records, ws, previews), [records, ws, previews]);
+  /** 씬 카드 → 씬마다 그림(오래된 것이 앞). 번호는 탭 안에서 차례대로 (`SceneLane` 과 같다) */
+  const secs: Sec[] = useMemo(() => {
+    if (!g) return [];
+    const cells = allCells(g);
+    let no = 0;
+    return g.cards.map((card) => ({
+      card,
+      items: card.cells.map((cell, index) => {
+        const recs = [...takesOfScene(all, g, cells, cell)].sort(oldestFirst);
+        return { card, cell, recs, files: recs.map((r) => r.file), no: ++no, index };
+      }),
+    }));
+  }, [g, all]);
+  const items = useMemo(() => secs.flatMap((s) => s.items), [secs]);
+  const st = (it: Item): SceneState => stateOf(it.files, judgeOf);
+  const shownFile = (it: Item) => shownOf(it, shown, judgeOf);
+  /** 씬 카드 필터 — 그 카드가 없어졌으면 전체 */
+  const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
+  const vsecs = fcard ? secs.filter((s) => s.card.id === fcard) : secs;
+  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 */
+  const nav = vsecs.filter((s) => !s.card.folded).flatMap((s) => s.items);
+  const lbList = nav.flatMap((it) => it.files.map((f) => ({ it, f })));
+  const unCount = items.filter((it) => st(it) === "un").length;
+  const selIt = items.find((it) => it.cell.id === focusCell);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const lbWrapRef = useRef<HTMLDivElement>(null);
+  const lastScroll = useRef(0);
+  /** 방향키로 옮긴 씬 — 그려진 뒤에 보이게 굴린다 */
+  const scrollReq = useRef<string | null>(null);
+
+  const select = (it: Item, file?: string | null) => useSceneFocus.getState().focus(it.cell.id, file === undefined ? shownFile(it) : file);
+  const show = (it: Item, file: string) => {
+    useReview.getState().setShown(it.cell.id, file);
+    useSceneFocus.getState().focus(it.cell.id, file);
+  };
+  /** ★판정은 그림마다다. 같은 것을 다시 누르면 푼다 (`setJudge`). 판정한 그림이 그 카드에 보이고 그 씬이 골라진다 */
+  const doJudge = (it: Item, file: string, v: "ok" | "ng") => {
+    useWs.getState().setJudge([file], v);
+    show(it, file);
+  };
+  const patchCell = (it: Item, patch: Partial<Slot>) => {
+    if (!g) return;
+    useWs.getState().setCard(g.id, it.card.id, { cells: it.card.cells.map((x) => (x.id === it.cell.id ? { ...x, ...patch } : x)) });
+  };
+  /** 카드 그림 위의 휠 — 그 씬의 그림을 돌아가며 바꾼다 (끝에서 처음으로) */
+  const cycle = (it: Item, d: 1 | -1) => {
+    const n = it.files.length;
+    const k = Math.max(0, it.files.indexOf(shownFile(it) ?? ""));
+    show(it, it.files[(k + d + n) % n]);
+  };
+  /** 그림 한 장 지우기 — 휴지통으로 가고 `Ctrl+Z` 로 돌아온다 (`removeTakes`). 카드에는 옆 그림이 보인다 */
+  const removeImg = (it: Item, file: string) => {
+    const k = it.files.indexOf(file);
+    const next = it.files[k + 1] ?? it.files[k - 1] ?? null;
+    const f = useSceneFocus.getState();
+    f.setPicked([]);
+    f.focus(it.cell.id, file);
+    removeTakes();
+    useSceneFocus.getState().focus(it.cell.id, next);
+    useReview.getState().setShown(it.cell.id, next);
+  };
+  /** 방향키 ← → — 보이는 씬 사이를 옮긴다 (끝에서 멈춘다) */
+  const move = (d: 1 | -1): boolean => {
+    if (!nav.length) return false;
+    const p = nav.findIndex((it) => it.cell.id === focusCell);
+    const q = p < 0 ? 0 : Math.max(0, Math.min(nav.length - 1, p + d));
+    scrollReq.current = nav[q].cell.id;
+    select(nav[q]);
+    return true;
+  };
+  /** 라이트박스에서 넘기기 — 보이는 씬의 그림을 씬 차례대로, 끝에서 멈춘다. 넘겨 본 그림이 카드에도 남는다 */
+  const step = (d: 1 | -1) => {
+    const p = lbList.findIndex((x) => x.it.cell.id === focusCell && x.f === focusFile);
+    if (p < 0) return;
+    const q = Math.max(0, Math.min(lbList.length - 1, p + d));
+    if (q !== p) show(lbList[q].it, lbList[q].f);
+  };
+  const openLb = (it: Item, file: string) => {
+    show(it, file);
+    useReview.getState().setLb(true);
+  };
+  const lbRemove = () => {
+    if (!focusFile) return;
+    const p = lbList.findIndex((x) => x.f === focusFile);
+    const next = lbList[p + 1] ?? lbList[p - 1];
+    useSceneFocus.getState().setPicked([]);
+    removeTakes();
+    if (next) show(next.it, next.f);
+    else useReview.getState().setLb(false);
+  };
+  /** ★★미판정 찾기 — 돌아 나가지 않는다. 위로는 맨 위까지, 아래로는 맨 아래까지만 찾는다 (사용자 지시 2026-12-14).
+   *  못 찾으면 버튼을 끄지 않고 지금 씬을 다시 강조하며 토스트로 알린다. 접은 씬 카드 안이면 펴고, 필터에 가려 있으면 필터를 푼다 */
+  const jump = (d: 1 | -1) => {
+    if (!g) return;
+    const idx = items.findIndex((it) => it.cell.id === focusCell);
+    const from = idx < 0 ? (d > 0 ? -1 : items.length) : idx;
+    let found = -1;
+    for (let i = from + d; i >= 0 && i < items.length; i += d)
+      if (st(items[i]) === "un") {
+        found = i;
+        break;
+      }
+    if (found < 0) {
+      note(!unCount ? t("review.noneAny") : d < 0 ? t("review.noneUp") : t("review.noneDown"));
+      useReview.getState().bump();
+      return;
+    }
+    const it = items[found];
+    if (it.card.folded) useWs.getState().setCard(g.id, it.card.id, { folded: false });
+    if (fcard && fcard !== it.card.id) useReview.getState().setFilter(null);
+    select(it);
+    useReview.getState().bump();
+  };
+  const addScene = (card: SceneCard, h: number) => {
+    if (!g) return;
+    const before = new Set(allCells(g).map((c) => c.id));
+    useWs.getState().addSlot(g.id, { cardId: card.id });
+    const g2 = useWs.getState().activeSceneGroup();
+    const nu = g2?.kind === "sceneGroup" ? allCells(g2).find((c) => !before.has(c.id)) : undefined;
+    if (!nu) return;
+    useSceneFocus.getState().focus(nu.id, null);
+    useReview.getState().edit(nu.id, h, true);
+  };
+
+  /** 키 · 휠 처리가 보는 지금 값 — 매달린 listener 는 한 번뿐이라 여기서 꺼내 쓴다 */
+  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile });
+  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile };
+
+  /* ★★탭을 옮기면 그 탭 몫으로 담고 돌아오면 되살린다 — 씬(`SceneLane`)과 같은 규칙이다. 검수에서는 씬이 안 떠 있어
+       여기서 한다. ★처음 뜰 때는 놓지 않는다 (일반과 검수를 오가도 고른 씬이 남는다) */
+  const focusKey = g ? `${ws}/${g.id}` : undefined;
+  const lastKey = useRef(focusKey);
+  useEffect(() => {
+    if (lastKey.current === focusKey) return;
+    const prev = lastKey.current;
+    lastKey.current = focusKey;
+    useSceneFocus.getState().switchTab(prev, focusKey);
+    clearUndo();
+    useReview.getState().edit(null);
+    useReview.getState().setLb(false);
+  }, [focusKey]);
+  useEffect(() => {
+    // ★여러 장 고르기는 씬의 것이다 — 남아 있으면 라이트박스의 삭제가 고른 것 전부를 지운다
+    useSceneFocus.getState().setPicked([]);
+    return () => {
+      useReview.getState().setLb(false);
+      useReview.getState().edit(null);
+    };
+  }, []);
+
+  // 라이트박스에 띄운 그림이 없어졌으면 그 씬의 보이는 그림으로, 씬에 그림이 없으면 닫는다
+  const lbIt = lb ? selIt : undefined;
+  useEffect(() => {
+    if (!lb) return;
+    if (!lbIt || !lbIt.files.length) {
+      useReview.getState().setLb(false);
+      return;
+    }
+    if (!focusFile || !lbIt.files.includes(focusFile)) useSceneFocus.getState().focus(lbIt.cell.id, shownOf(lbIt, useReview.getState().shown, judgeOf));
+  }, [lb, lbIt, focusFile, judgeOf]);
+
+  // 방향키로 옮긴 씬을 보이게
+  useLayoutEffect(() => {
+    if (!scrollReq.current || scrollReq.current !== focusCell) return;
+    scrollReq.current = null;
+    scrollRef.current?.querySelector(`[data-review-card="${CSS.escape(focusCell)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [focusCell]);
+
+  // 미판정 찾기의 강조 — 라이트박스면 큰 그림, 아니면 그 카드를 가운데로 굴려 온 뒤.
+  // ★뜰 때 남아 있던 값으로는 안 한다 (일반에서 돌아올 때 번쩍이면 안 된다)
+  const pingSeen = useRef(ping);
+  useLayoutEffect(() => {
+    if (ping === pingSeen.current) return;
+    pingSeen.current = ping;
+    if (useReview.getState().lb) {
+      if (lbWrapRef.current) flash(lbWrapRef.current);
+      return;
+    }
+    const box = scrollRef.current;
+    const cell = useSceneFocus.getState().cell;
+    const el = cell ? box?.querySelector<HTMLElement>(`[data-review-card="${CSS.escape(cell)}"]`) : null;
+    if (box && el) glideTo(box, el, () => flash(el));
+  }, [ping]);
+
+  /* 키 — 1 선택 · 2 다시 · ← → 씬(라이트박스면 그림) · Enter 크게 보기 · Esc 닫기 · Ctrl+Z 되돌리기.
+     ★씬이 안 떠 있으므로 `Ctrl+Z` 의 임자는 여기다 (`SceneLane` 의 ★★주: 두 곳에서 매달면 두 걸음이 되돌아간다) */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isGenerateKey(e)) return;
+      const el = e.target as HTMLElement;
+      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
+      if (queryAnyWindow("[data-enhance], [data-settings], [data-ask], [data-prompt-view]")) return;
+      const L = live.current;
+      if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) {
+        const what = undoLast();
+        if (what) {
+          e.preventDefault();
+          toast(tr("common.undone", { what }));
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (L.lb) {
+        const it = L.selIt;
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          L.step(e.key === "ArrowRight" ? 1 : -1);
+        } else if ((e.key === "1" || e.key === "2") && it && L.focusFile) {
+          e.preventDefault();
+          L.doJudge(it, L.focusFile, e.key === "1" ? "ok" : "ng");
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          useReview.getState().setLb(false);
+        }
+        return;
+      }
+      if (e.key === "1" || e.key === "2") {
+        const it = L.selIt;
+        const f = it ? L.shownFile(it) : null;
+        if (!it || !f) return;
+        e.preventDefault();
+        L.doJudge(it, f, e.key === "1" ? "ok" : "ng");
+      } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        if (L.move(e.key === "ArrowRight" ? 1 : -1)) e.preventDefault();
+      } else if (e.key === "Enter" && !e.isComposing) {
+        if (el.tagName === "BUTTON") return;
+        const it = L.selIt;
+        const f = it ? L.shownFile(it) : null;
+        if (!it || !f) return;
+        e.preventDefault();
+        L.openLb(it, f);
+      }
+    };
+    return onEveryWindow("keydown", onKey);
+  }, []);
+
+  /* 휠 — 카드 그림 위면 그 씬의 그림을 바꾸고(그림이 둘 이상일 때만), 라이트박스면 앞뒤 그림.
+     ★창에 매달고 커서 자리로 고른다 (휠 래칭, `lib/wheelAt`). 격자를 굴리던 중이면(150ms 안) 그림을 안 바꾼다 —
+       굴리다가 커서가 그림 위를 지날 때마다 바뀌면 안 된다 */
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      const L = live.current;
+      if (L.lb) {
+        if (e.ctrlKey || !wheelIsOver(stageRef.current, e)) return;
+        e.preventDefault();
+        L.step(e.deltaY > 0 ? 1 : -1);
+        return;
+      }
+      const box = scrollRef.current;
+      if (!box || !wheelIsOver(box, e)) return;
+      // ★웹뷰 자체가 커지지 않게 — 격자에는 확대가 없다
+      if (e.ctrlKey || e.metaKey) return e.preventDefault();
+      if (e.deltaY === 0 || win.performance.now() - lastScroll.current < 150) return;
+      const hit = box.ownerDocument.elementFromPoint(e.clientX, e.clientY);
+      const imgEl = hit?.closest<HTMLElement>("[data-review-img]");
+      const it = imgEl && L.items.find((x) => x.cell.id === imgEl.dataset.reviewImg);
+      if (!it || it.files.length < 2) return;
+      e.preventDefault();
+      L.cycle(it, e.deltaY > 0 ? 1 : -1);
+    };
+    win.addEventListener("wheel", onWheel, { passive: false });
+    return () => win.removeEventListener("wheel", onWheel);
+  }, [win]);
+
+  const lane = useLaneReorder({
+    scrollRef,
+    grid: true,
+    onMoveScene: (cellId, cardId, index) => g && useWs.getState().moveScene(g.id, cellId, cardId, index),
+    onMoveCard: (cardId, index) => g && useWs.getState().moveCard(g.id, cardId, index),
+  });
+  const dragCard = lane.drag?.kind === "card" && g ? g.cards.find((k) => k.id === lane.drag!.id) : null;
+  const dragIt = lane.drag?.kind === "scene" ? items.find((it) => it.cell.id === lane.drag!.id) : null;
+
+  const chip = (on: boolean): React.CSSProperties => ({
+    flexShrink: 0,
+    fontSize: "var(--text-xs)",
+    padding: "3px 10px",
+    borderRadius: 999,
+    border: `1px solid ${on ? "var(--ink)" : "var(--line)"}`,
+    background: on ? "var(--ink)" : "transparent",
+    color: on ? "var(--bg)" : "var(--ink-soft)",
+    whiteSpace: "nowrap",
+  });
+  const tabName = spec?.tabs?.find((x) => x.id === g?.tabId)?.name ?? "";
+
+  return (
+    <div data-review style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      {/* 필터 줄 — 씬 카드로만 거른다 (판정 필터는 걷었다, 사용자 지시 2026-12-14) */}
+      <div data-review-bar style={{ height: 40, flexShrink: 0, display: "flex", alignItems: "center", gap: 5, padding: "0 12px", borderBottom: "1px solid var(--line)" }}>
+        <ReviewSwitch />
+        <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 4px", flexShrink: 0 }} />
+        <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden" }}>
+          <button data-review-filter="all" onClick={() => useReview.getState().setFilter(null)} style={chip(!fcard)}>
+            {t("review.all")}
+            <small style={{ marginLeft: 3, opacity: 0.7 }}>{items.length}</small>
+          </button>
+          {g?.cards.map((card) => (
+            <button
+              key={card.id}
+              data-review-filter={card.id}
+              onClick={() => useReview.getState().setFilter(fcard === card.id ? null : { group: g.id, card: card.id })}
+              style={chip(fcard === card.id)}
+            >
+              {card.name}
+              <small style={{ marginLeft: 3, opacity: 0.7 }}>{card.cells.length}</small>
+            </button>
+          ))}
+          {g && (
+            <button
+              data-add-card
+              data-tip={t("scenes.addCard")}
+              onClick={() => {
+                useWs.getState().addCard(g.id);
+                if (fcard) useReview.getState().setFilter(null);
+              }}
+              style={{ ...chip(false), display: "grid", placeItems: "center", width: 26, height: 24, padding: 0, borderStyle: "dashed", color: "var(--ink-faint)" }}
+            >
+              {Icon.plus12}
+            </button>
+          )}
+        </div>
+        <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: 4, fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
+          <span>
+            {t("review.unjudged")} <b style={{ color: "var(--ink)" }}>{unCount}</b>
+          </span>
+          <button data-review-jump="-1" data-tip={t("review.prevUn")} onClick={() => jump(-1)} style={{ ...iconBtn, width: 24, height: 24, color: "var(--ink-soft)" }}>
+            {Icon.chevronUp12}
+          </button>
+          <button data-review-jump="1" data-tip={t("review.nextUn")} onClick={() => jump(1)} style={{ ...iconBtn, width: 24, height: 24, color: "var(--ink-soft)" }}>
+            {Icon.chevronDown12}
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        data-review-scroll
+        onScroll={() => (lastScroll.current = win.performance.now())}
+        style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "2px 12px 16px" }}
+      >
+        {g &&
+          vsecs.map((sec) => {
+            const ci = g.cards.indexOf(sec.card);
+            return (
+              <Fragment key={sec.card.id}>
+                <DropLine on={lane.drop?.kind === "card" && lane.drop.index === ci} />
+                <Section
+                  sec={sec}
+                  groupId={g.id}
+                  chars={chars}
+                  ratio={ratio}
+                  base={base}
+                  ws={ws}
+                  judgeOf={judgeOf}
+                  shown={shown}
+                  focusCell={focusCell}
+                  editing={editing}
+                  editH={editH}
+                  typing={typing}
+                  more={more}
+                  only={sec.card.cells.length === 1}
+                  drop={lane.drop}
+                  dragId={lane.drag?.id ?? null}
+                  gripOf={lane.gripProps}
+                  onSelect={(it) => select(it)}
+                  onOpen={openLb}
+                  onJudge={doJudge}
+                  onRemoveImg={removeImg}
+                  onPatchCell={patchCell}
+                  onAddScene={addScene}
+                />
+              </Fragment>
+            );
+          })}
+        {g && !fcard && <DropLine on={lane.drop?.kind === "card" && lane.drop.index === g.cards.length} />}
+      </div>
+
+      {lane.ghost && (dragCard || dragIt) && (
+        <DragGhost x={lane.ghost.x} y={lane.ghost.y}>
+          {dragCard ? (
+            <div style={{ position: "relative", width: 208, height: 30, borderRadius: 7, overflow: "hidden", background: BANNER_BG, border: "1px solid var(--line)" }}>
+              <div style={{ position: "absolute", inset: 0, background: bannerEmptyFill(kindColor("posesets")) }} />
+              <b style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.75)", ...TYPE.cardName }}>
+                {dragCard.name}
+              </b>
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)", maxWidth: 240, padding: "4px var(--sp-4) 4px 4px", borderRadius: "var(--r-2)", border: "1px solid var(--accent)", background: "var(--panel)" }}>
+              <span style={{ flexShrink: 0, width: 34, height: 34, borderRadius: "var(--r-1)", overflow: "hidden", background: "var(--bg)", border: "1px solid var(--line)", display: "block" }}>
+                {dragIt!.recs.length > 0 && (
+                  <img src={takeSrc(dragIt!.recs[0], base, ws, true)} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                )}
+              </span>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "var(--text-2xs)", color: "var(--ink)" }}>{dragIt!.cell.name}</span>
+            </div>
+          )}
+        </DragGhost>
+      )}
+
+      {lb &&
+        lbIt &&
+        focusFile &&
+        lbIt.files.includes(focusFile) &&
+        createPortal(
+          <Lightbox
+            it={lbIt}
+            file={focusFile}
+            pos={lbList.findIndex((x) => x.f === focusFile) + 1}
+            total={lbList.length}
+            tabName={tabName}
+            ratio={ratio}
+            base={base}
+            ws={ws}
+            judgeOf={judgeOf}
+            unCount={unCount}
+            stageRef={stageRef}
+            wrapRef={lbWrapRef}
+            actions={actions}
+            onClose={() => useReview.getState().setLb(false)}
+            onStep={step}
+            onPick={(f) => show(lbIt, f)}
+            onJudge={(v) => doJudge(lbIt, focusFile, v)}
+            onJump={jump}
+            onPatchCell={(patch) => patchCell(lbIt, patch)}
+            onRemove={lbRemove}
+          />,
+          win.document.body,
+        )}
+    </div>
+  );
+}
+
+type SecProps = {
+  sec: Sec;
+  groupId: string;
+  chars: { name: string }[];
+  ratio: number;
+  base: string;
+  ws: string;
+  judgeOf: JudgeOf;
+  shown: Record<string, string>;
+  focusCell: string;
+  editing: string | null;
+  editH: number;
+  typing: string | null;
+  more: Record<string, boolean>;
+  only: boolean;
+  drop: LaneDrop | null;
+  dragId: string | null;
+  gripOf: ReturnType<typeof useLaneReorder>["gripProps"];
+  onSelect: (it: Item) => void;
+  onOpen: (it: Item, file: string) => void;
+  onJudge: (it: Item, file: string, v: "ok" | "ng") => void;
+  onRemoveImg: (it: Item, file: string) => void;
+  onPatchCell: (it: Item, patch: Partial<Slot>) => void;
+  onAddScene: (card: SceneCard, h: number) => void;
+};
+
+/** 씬 카드 하나 — 배너(누르면 접기) + 카드 격자 + 「씬 추가」 카드 */
+function Section(p: SecProps) {
+  const t = useI18n((s) => s.t);
+  const card = p.sec.card;
+  const folded = !!card.folded;
+  const onPatch = (patch: Partial<SceneCard> & { locked?: boolean }) => useWs.getState().setCard(p.groupId, card.id, patch);
+  const rename = useRename(card.name, (v) => onPatch({ name: v }));
+  const grip = p.gripOf("card", card.id);
+  const picked = p.sec.items.filter((it) => stateOf(it.files, p.judgeOf) === "ok").length;
+  const sceneAt = p.drop?.kind === "scene" && p.drop.cardId === card.id ? p.drop.index : null;
+  /** 「씬 추가」 카드의 높이 — 이 씬 카드에서 가장 낮은 카드와 같다 (사용자 지시 2026-12-14) */
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [minH, setMinH] = useState(0);
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const hs = [...el.querySelectorAll<HTMLElement>("[data-review-card]")]
+        .filter((x) => x.dataset.reviewCard !== p.editing)
+        .map((x) => x.offsetHeight);
+      setMinH(hs.length ? Math.min(...hs) : 0);
+    };
+    measure();
+    const ro = observeSize(el, measure);
+    return () => ro.disconnect();
+  }, [folded, p.sec.items.length, p.editing]);
+
+  return (
+    <div data-scene-card={card.id}>
+      <div
+        data-review-banner={card.id}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest("button, input, [data-card-grip], [data-banner-dest]")) return;
+          onPatch({ folded: !folded });
+        }}
+        style={{
+          position: "relative",
+          height: 30,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "0 6px 0 10px",
+          margin: folded ? "10px 0 0" : "10px 0 8px",
+          borderRadius: 7,
+          border: "1px solid var(--line)",
+          overflow: "hidden",
+          background: BANNER_BG,
+          cursor: "pointer",
+          userSelect: "none",
+          opacity: p.dragId === card.id ? 0.4 : 1,
+          // ★접힌 카드에 씬을 놓을 때 — 그 카드의 끝에 붙는다 (`useLaneReorder` 의 `index: -1`)
+          outline: sceneAt !== null && sceneAt < 0 ? "2px solid var(--accent)" : undefined,
+          outlineOffset: -2,
+        }}
+      >
+        <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: bannerEmptyFill(kindColor("posesets")) }} />
+        <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(180deg, rgba(0,0,0,0) 20%, rgba(0,0,0,0.5) 100%)" }} />
+        <span data-card-grip={card.id} {...grip} style={{ ...grip.style, position: "relative", display: "grid", color: "rgba(255,255,255,0.78)", marginRight: -3 }}>
+          {Icon.grip}
+        </span>
+        <div style={{ position: "relative", display: "flex", alignItems: "baseline", gap: 8, minWidth: 0, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.75)" }}>
+          {!rename.editing ? (
+            <b style={{ ...TYPE.cardName, whiteSpace: "nowrap", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{card.name}</b>
+          ) : (
+            <input
+              data-card-name={card.id}
+              {...rename.inputProps}
+              style={{ width: 130, padding: "0 4px", background: "rgba(0,0,0,0.45)", border: "1px solid rgba(255,255,255,0.5)", borderRadius: "var(--r-1)", color: "#fff", ...TYPE.cardName }}
+            />
+          )}
+          <small style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-normal)", color: "rgba(255,255,255,0.72)" }}>
+            {t("review.picked", { a: picked, b: p.sec.items.length })}
+          </small>
+        </div>
+        <div style={{ position: "relative", marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: 2 }}>
+          <CardBannerButtons card={card} groupId={p.groupId} chars={p.chars} rename={rename} onPatch={onPatch} />
+        </div>
+      </div>
+      {!folded && (
+        <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10, alignItems: "start" }}>
+          {p.sec.items.map((it, i) => (
+            <Tile key={it.cell.id} {...p} it={it} dropBefore={sceneAt === i} />
+          ))}
+          <button
+            data-add-scene={card.id}
+            onClick={() => p.onAddScene(card, minH || 240)}
+            style={{
+              position: "relative",
+              height: minH || 240,
+              border: "1px dashed var(--line)",
+              borderRadius: 9,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              color: "var(--ink-faint)",
+              fontSize: "var(--text-xs)",
+            }}
+          >
+            {sceneAt !== null && sceneAt >= p.sec.items.length && <Mark />}
+            {Icon.plus}
+            {t("scenes.addScene")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 카드 사이의 놓일 자리 — 카드 왼쪽에 세로 막대 (자리를 안 차지한다, `DropLine`) */
+function Mark() {
+  return (
+    <div style={{ position: "absolute", left: -6, top: 0, bottom: 0, display: "flex", pointerEvents: "none" }}>
+      <DropLine on vert />
+    </div>
+  );
+}
+
+/** 씬 카드 — 그림 한 장 · 시드 · 선택/다시 · 코멘트 · 씬 프롬프트.
+ *  ★프롬프트를 누르면 그림 · 버튼을 빼고 카드 전체를 프롬프트 칸으로 쓴다 — 카드 높이는 그대로다 (사용자 지시 2026-12-14) */
+function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
+  const t = useI18n((s) => s.t);
+  const win = useWin();
+  const { it } = p;
+  const c = it.cell;
+  const file = shownOf(it, p.shown, p.judgeOf);
+  const k = file ? it.files.indexOf(file) : -1;
+  const rec = k >= 0 ? it.recs[k] : undefined;
+  const js = it.files.map(p.judgeOf);
+  const j = k >= 0 ? js[k] : undefined;
+  const state = stateOf(it.files, p.judgeOf);
+  const fresh = js.includes("new");
+  const editing = p.editing === c.id;
+  const more = !!p.more[c.id];
+  const hasNg = js.includes("ng");
+  const rename = useRename(c.name, (v) => p.onPatchCell(it, { name: v }));
+  const grip = p.gripOf("scene", c.id);
+  const cols = columnsOf(it.card);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  /* ★안 보이는 카드는 그림을 안 부른다 — 격자가 굴러 다가오면 그때 (`SceneRow` 의 `near` 와 같은 방식) */
+  const imgRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const [imgW, setImgW] = useState(0);
+  useLayoutEffect(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    const root = el.closest("[data-review-scroll]");
+    const r = el.getBoundingClientRect();
+    const box = root?.getBoundingClientRect();
+    if (!box || (r.bottom > box.top - 300 && r.top < box.bottom + 300)) setNear(true);
+    const Ctor = ((el.ownerDocument.defaultView ?? window) as unknown as { IntersectionObserver: typeof IntersectionObserver }).IntersectionObserver;
+    const io = new Ctor(([e]) => e.isIntersecting && setNear(true), { root, rootMargin: "300px" });
+    io.observe(el);
+    setImgW(el.clientWidth);
+    const ro = observeSize(el, () => setImgW(el.clientWidth));
+    return () => {
+      io.disconnect();
+      ro.disconnect();
+    };
+  }, [editing]);
+  /** ★판의 긴 변이 썸네일(512)보다 크게 그려지면 원본을 쓴다 */
+  const thumb = !imgW || Math.max(imgW, imgW / p.ratio) * win.devicePixelRatio <= 512;
+
+  const border = fresh
+    ? "var(--accent)"
+    : state === "ok"
+      ? "color-mix(in srgb, var(--ok) 65%, var(--line))"
+      : state === "ng"
+        ? "color-mix(in srgb, var(--err) 65%, var(--line))"
+        : "var(--line)";
+  /* 프롬프트 칸의 높이 — 접힌 동안은 잘라 보이고(`+n`), 고치는 동안은 카드 높이를 다 쓴다 */
+  const fillH = Math.max(71, p.editH - 44);
+  const clampHs = cols.map(() => (cols.length === 1 ? 71 : 47));
+  const editHOf = () => (cols.length === 1 ? fillH : Math.max(47, Math.floor(fillH / cols.length) - 2));
+
+  return (
+    <div
+      ref={boxRef}
+      data-scene={c.id}
+      data-review-card={c.id}
+      data-review-state={state}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, input, textarea, [data-scene-lines]")) return;
+        p.onSelect(it);
+      }}
+      style={{
+        position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        background: "var(--panel)",
+        border: `1px solid ${border}`,
+        borderRadius: 9,
+        cursor: editing ? "default" : "pointer",
+        outline: p.focusCell === c.id ? "2px solid var(--accent)" : undefined,
+        outlineOffset: 1,
+        opacity: p.dragId === c.id ? 0.4 : c.locked ? 0.62 : 1,
+        ...(editing ? { minHeight: p.editH } : null),
+      }}
+    >
+      {p.dropBefore && <Mark />}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 9px", minWidth: 0 }}>
+        <span data-scene-grip={c.id} {...grip} onClick={(e) => e.stopPropagation()} style={{ ...grip.style, display: "grid", color: "var(--ink-faint)", marginRight: -2, flexShrink: 0 }}>
+          {Icon.grip}
+        </span>
+        <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontWeight: "var(--w-bold)", fontSize: 11, lineHeight: 1, color: "var(--ink-soft)", background: "var(--bg)", border: "1px solid var(--line)", padding: "3px 5px", borderRadius: 5 }}>
+          {pad3(it.no)}
+        </span>
+        {!rename.editing ? (
+          <b data-scene-name={c.id} style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "var(--text-sm)" }}>
+            {c.name}
+          </b>
+        ) : (
+          <input
+            data-scene-name-input={c.id}
+            {...rename.inputProps}
+            style={{ minWidth: 0, flex: 1, height: 22, padding: "0 5px", background: "var(--bg)", border: "1px solid var(--accent)", borderRadius: 4, fontSize: "var(--text-sm)", fontWeight: "var(--w-bold)" }}
+          />
+        )}
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
+          <button data-scene-rename={c.id} data-tip={t("cards.rename")} {...rename.btnProps} style={iconBtn}>
+            {Icon.pencil}
+          </button>
+          <SceneButtons
+            groupId={p.groupId}
+            cell={c}
+            index={it.index}
+            only={p.only}
+            onPatch={(patch) => p.onPatchCell(it, patch)}
+            onDuplicate={(from, i) =>
+              useWs.getState().addSlot(p.groupId, { cardId: it.card.id, after: i, from, name: t("slots.copyOf", { name: from.name }) })
+            }
+          />
+        </div>
+      </div>
+
+      {!editing && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "0 9px", minWidth: 0 }}>
+          <div
+            ref={imgRef}
+            data-review-img={file ? c.id : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (file) p.onOpen(it, file);
+              else p.onSelect(it);
+            }}
+            style={{ position: "relative", aspectRatio: String(p.ratio), borderRadius: 5, overflow: "hidden", background: "var(--bg)", cursor: file ? "zoom-in" : "default" }}
+          >
+            {rec && near && (
+              <img
+                src={takeSrc(rec, p.base, p.ws, thumb)}
+                alt=""
+                draggable={false}
+                onError={() => !isPreviewFile(rec.file) && void useWs.getState().forgetMissing(rec.file)}
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              />
+            )}
+            {!file && (
+              <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink-faint)", fontSize: "var(--text-xs)" }}>{t("scenes.noneYet")}</span>
+            )}
+            {j === "new" && (
+              <span style={{ position: "absolute", left: 7, top: 7, padding: "4px 6px", borderRadius: 5, background: "var(--accent)", color: "#fff", fontSize: 10, lineHeight: 1, fontWeight: "var(--w-bold)", pointerEvents: "none" }}>
+                {t("review.fresh")}
+              </span>
+            )}
+            {(j === "ok" || j === "ng") && <JudgeMark v={j} size={22} at={7} />}
+            {it.files.length > 1 && (
+              <span style={{ position: "absolute", left: 7, bottom: 7, display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)", pointerEvents: "none" }}>
+                <span style={{ display: "grid", color: "var(--ink-soft)" }}>{Icon.stack12}</span>
+                {k + 1}/{it.files.length}
+                {it.files.length <= 12 &&
+                  js.map((x, n) => (
+                    <i
+                      key={n}
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: "50%",
+                        background: x === "ok" ? "var(--ok)" : x === "ng" ? "var(--err)" : "rgba(255,255,255,0.35)",
+                        boxShadow: n === k ? "0 0 0 1.5px #fff" : undefined,
+                      }}
+                    />
+                  ))}
+              </span>
+            )}
+            {file && (
+              <button
+                data-review-del={c.id}
+                data-tip={isPreviewFile(file) ? tr("scenes.dropPreview") : tr("canvas.hideHint")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onRemoveImg(it, file);
+                }}
+                style={{ position: "absolute", right: 7, bottom: 7, width: 26, height: 24, display: "grid", placeItems: "center", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink-soft)" }}
+              >
+                {Icon.trash}
+              </button>
+            )}
+          </div>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--ink-faint)", visibility: rec ? undefined : "hidden" }}>seed {rec?.seed ?? 0}</span>
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: 1, minHeight: 0 } : null) }}>
+        {!editing && <JudgeButtons on={j} disabled={!file} onJudge={(v) => file && p.onJudge(it, file, v)} />}
+        {!editing && hasNg && <CommentInput cell={c} onPatch={(patch) => p.onPatchCell(it, patch)} />}
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onSelect(it);
+          }}
+          style={editing ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } : { minWidth: 0 }}
+        >
+          <SceneCells
+            id={c.id}
+            zone={`scene-${c.id}`}
+            set={it.card}
+            cell={c}
+            onChange={(patch) => p.onPatchCell(it, patch)}
+            vert
+            heights={clampHs}
+            heightOf={editing ? editHOf : () => 0}
+            expanded={editing || more}
+            typingLine={p.typing === c.id ? "" : null}
+            label={cols.length > 1 ? (col) => <LineLabel dest={col.dest} /> : undefined}
+            list={{
+              bg: "var(--panel)",
+              onOpen: () => {
+                if (useReview.getState().editing !== c.id) useReview.getState().edit(c.id, boxRef.current?.offsetHeight ?? 0);
+              },
+              onMore: () => useReview.getState().setMore(c.id, true),
+              onDone: () => {
+                if (useReview.getState().editing === c.id) useReview.getState().edit(null);
+              },
+            }}
+          />
+          {more && !editing && (
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                data-review-less={c.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  useReview.getState().setMore(c.id, false);
+                }}
+                style={{ padding: "1px 4px", borderRadius: 5, color: "var(--ink-faint)", fontSize: "var(--text-2xs)", fontFamily: "var(--font-mono)" }}
+              >
+                {t("review.less")}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LineLabel({ dest }: { dest: string }) {
+  return (
+    <span style={{ width: 54, flexShrink: 0, padding: "5px 2px", fontSize: "var(--text-2xs)", color: "var(--ink-faint)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      <DestName dest={dest} />
+    </span>
+  );
+}
+
+/** 그림 오른쪽 위의 판정 표시 — 선택은 초록 원의 체크, 다시는 빨간 원의 화살표 */
+function JudgeMark({ v, size, at }: { v: "ok" | "ng"; size: number; at: number }) {
+  const big = size >= 28;
+  return (
+    <span
+      data-review-mark={v}
+      style={{
+        position: "absolute",
+        right: at,
+        top: at,
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        display: "grid",
+        placeItems: "center",
+        color: "#fff",
+        background: v === "ok" ? "var(--ok)" : "var(--err)",
+        pointerEvents: "none",
+      }}
+    >
+      {v === "ok" ? (big ? Icon.check16 : Icon.check13) : big ? Icon.retry16 : Icon.retry13}
+    </span>
+  );
+}
+
+function JudgeButtons({ on, disabled, onJudge }: { on: Judge | undefined; disabled?: boolean; onJudge: (v: "ok" | "ng") => void }) {
+  const t = useI18n((s) => s.t);
+  const btn = (v: "ok" | "ng", label: string, key: string) => {
+    const lit = on === v;
+    const col = v === "ok" ? "var(--ok)" : "var(--err)";
+    return (
+      <button
+        data-review-judge={v}
+        data-on={lit ? "" : undefined}
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          onJudge(v);
+        }}
+        style={{
+          flex: 1,
+          height: 28,
+          borderRadius: 7,
+          border: `1px solid ${lit ? col : "var(--line)"}`,
+          background: lit ? `color-mix(in srgb, ${col} 22%, var(--bg))` : "var(--bg)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 6,
+          fontSize: "var(--text-xs)",
+          whiteSpace: "nowrap",
+          opacity: disabled ? 0.35 : 1,
+        }}
+      >
+        {label}
+        <kbd style={{ fontSize: 10, lineHeight: 1, color: "var(--ink-faint)", border: "1px solid var(--line)", borderRadius: 4, padding: "2px 4px", fontFamily: "inherit" }}>{key}</kbd>
+      </button>
+    );
+  };
+  return (
+    <div style={{ display: "flex", gap: 6 }}>
+      {btn("ok", t("review.pick"), "1")}
+      {btn("ng", t("review.retry"), "2")}
+    </div>
+  );
+}
+
+/** 코멘트 — ★씬마다 하나다 (사용자 지시 2026-12-14). 다시인 그림이 있을 때만 보이고, 없어도 지우지 않는다 */
+function CommentInput({ cell, onPatch }: { cell: Slot; onPatch: (patch: Partial<Slot>) => void }) {
+  const t = useI18n((s) => s.t);
+  const now = cell.comment ?? "";
+  return (
+    <input
+      key={`${cell.id}:${now}`}
+      data-review-comment={cell.id}
+      defaultValue={now}
+      placeholder={t("review.comment")}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        const v = e.currentTarget.value.trim();
+        if (v !== now) onPatch({ comment: v || undefined });
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+        else if (e.key === "Escape") {
+          e.currentTarget.value = now;
+          e.currentTarget.blur();
+        }
+      }}
+      style={{ width: "100%", height: 28, borderRadius: 7, background: "var(--bg)", border: "1px solid var(--line)", padding: "0 8px", fontSize: "var(--text-xs)" }}
+    />
+  );
+}
+
+/** 라이트박스 — 그림을 크게 보며 판정한다. 오른쪽 칸에 그 씬의 그림 · 씬 프롬프트 · 판정 · 코멘트 · 미판정 찾기 */
+function Lightbox(p: {
+  it: Item;
+  file: string;
+  pos: number;
+  total: number;
+  tabName: string;
+  ratio: number;
+  base: string;
+  ws: string;
+  judgeOf: JudgeOf;
+  unCount: number;
+  stageRef: React.RefObject<HTMLDivElement | null>;
+  wrapRef: React.RefObject<HTMLDivElement | null>;
+  actions: (lb: LbProps) => React.ReactNode;
+  onClose: () => void;
+  onStep: (d: 1 | -1) => void;
+  onPick: (f: string) => void;
+  onJudge: (v: "ok" | "ng") => void;
+  onJump: (d: 1 | -1) => void;
+  onPatchCell: (patch: Partial<Slot>) => void;
+  onRemove: () => void;
+}) {
+  const t = useI18n((s) => s.t);
+  const { it, file } = p;
+  const c = it.cell;
+  const k = it.files.indexOf(file);
+  const rec = it.recs[k];
+  const j = p.judgeOf(file);
+  const js = it.files.map(p.judgeOf);
+  const cols = columnsOf(it.card);
+  /** 그림 자리 크기와 그림의 원래 크기 — 판정 테두리가 그림에 딱 맞게 감싸도록 그림 크기를 직접 정한다 */
+  const bgRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [nat, setNat] = useState<{ file: string; w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = bgRef.current;
+    if (!el) return;
+    const m = () => setBox({ w: el.clientWidth, h: el.clientHeight });
+    m();
+    const ro = observeSize(el, m);
+    return () => ro.disconnect();
+  }, []);
+  const d = nat && nat.file === file ? nat : null;
+  const s = d && box.w && box.h ? Math.min(box.w / d.w, box.h / d.h) : 0;
+  const ovb: React.CSSProperties = {
+    position: "absolute",
+    padding: "3px 10px",
+    borderRadius: 5,
+    background: "rgba(10,14,20,0.55)",
+    border: "1px solid rgba(255,255,255,0.12)",
+    color: "rgba(255,255,255,0.8)",
+    fontSize: "var(--text-2xs)",
+  };
+  const nav = (dir: 1 | -1) => {
+    const off = dir < 0 ? p.pos <= 1 : p.pos >= p.total;
+    return (
+      <button
+        data-review-lb-step={dir}
+        onClick={() => p.onStep(dir)}
+        style={{
+          position: "absolute",
+          top: "50%",
+          transform: "translateY(-50%)",
+          [dir < 0 ? "left" : "right"]: 12,
+          width: 36,
+          height: 64,
+          borderRadius: 7,
+          display: "grid",
+          placeItems: "center",
+          color: "var(--ink-soft)",
+          background: "rgba(255,255,255,0.05)",
+          opacity: off ? 0.25 : 1,
+          cursor: off ? "default" : "pointer",
+        }}
+      >
+        {dir < 0 ? Icon.chevL : Icon.chevR}
+      </button>
+    );
+  };
+
+  return (
+    <div
+      data-review-lb
+      style={{
+        position: "fixed",
+        top: 34,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 50,
+        background: "rgba(8,10,14,0.96)",
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr) 300px",
+      }}
+    >
+      <div
+        ref={p.stageRef}
+        data-review-lb-stage
+        onClick={(e) => {
+          const el = e.target as HTMLElement;
+          if (el === e.currentTarget || el.hasAttribute("data-lb-bg")) p.onClose();
+        }}
+        style={{ position: "relative", display: "grid", gridTemplateRows: "minmax(0, 1fr) auto", gap: 10, padding: "48px 60px 26px", minHeight: 0, minWidth: 0 }}
+      >
+        <div ref={bgRef} data-lb-bg style={{ minHeight: 0, minWidth: 0, display: "grid", placeItems: "center" }}>
+          <div
+            ref={p.wrapRef}
+            style={{ position: "relative", borderRadius: 4, ...(s ? { width: d!.w * s, height: d!.h * s } : { width: "100%", height: "100%" }) }}
+          >
+            {rec && (
+              <img
+                src={takeSrc(rec, p.base, p.ws, false)}
+                alt=""
+                draggable={false}
+                onLoad={(e) => setNat({ file, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", borderRadius: 4 }}
+              />
+            )}
+            {(j === "ok" || j === "ng") && <JudgeMark v={j} size={30} at={12} />}
+          </div>
+        </div>
+        <div data-review-lb-actions style={{ minWidth: 0 }}>
+          {p.actions({ dims: d ? { w: d.w, h: d.h } : null, onRemove: p.onRemove })}
+        </div>
+        <button data-review-lb-close onClick={p.onClose} style={{ ...ovb, left: 16, top: 14, display: "flex", alignItems: "center", gap: 4 }}>
+          {Icon.close12}
+          {t("common.close")}
+        </button>
+        <span style={{ ...ovb, left: "50%", top: 14, transform: "translateX(-50%)", fontFamily: "var(--font-mono)", borderColor: "transparent", background: "rgba(10,14,20,0.62)", color: "#fff", whiteSpace: "nowrap" }}>
+          {pad3(it.no)} {c.name} · {p.pos} / {p.total}
+        </span>
+        {nav(-1)}
+        {nav(1)}
+      </div>
+
+      <div style={{ background: "var(--bg)", borderLeft: "1px solid var(--line)", padding: "16px 14px", display: "flex", flexDirection: "column", gap: 10, overflow: "auto", minHeight: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "var(--text-lg)", fontWeight: "var(--w-bold)", minWidth: 0 }}>
+          <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 12, lineHeight: 1, color: "var(--ink-soft)", background: "var(--panel)", border: "1px solid var(--line)", padding: "4px 6px", borderRadius: 5 }}>
+            {pad3(it.no)}
+          </span>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+          {(j === "ok" || j === "ng") && (
+            <span style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-semi)", padding: "2px 8px", borderRadius: 5, color: "#fff", background: j === "ok" ? "var(--ok)" : "var(--err)" }}>
+              {j === "ok" ? t("review.pick") : t("review.retry")}
+            </span>
+          )}
+        </div>
+        <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
+          {p.tabName} · {it.card.name}
+          {it.files.length > 1 ? ` · ${k + 1}/${it.files.length}` : ""}
+        </div>
+        {it.files.length > 1 && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {it.recs.map((r, n) => (
+              <button
+                key={r.file}
+                data-review-lb-thumb={n}
+                onClick={() => p.onPick(r.file)}
+                style={{ position: "relative", width: 62, aspectRatio: String(p.ratio), borderRadius: 4, opacity: n === k ? 1 : 0.5, outline: `2px solid ${n === k ? "var(--ink)" : "transparent"}`, outlineOffset: 1, background: "var(--panel)" }}
+              >
+                <img src={takeSrc(r, p.base, p.ws, true)} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", borderRadius: 4 }} />
+                {(js[n] === "ok" || js[n] === "ng") && (
+                  <span style={{ position: "absolute", right: -4, top: -4, width: 13, height: 13, borderRadius: "50%", background: js[n] === "ok" ? "var(--ok)" : "var(--err)" }} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)", marginBottom: -4 }}>{t("review.prompt")}</div>
+        <div style={{ border: "1px solid var(--line)", borderRadius: 5, background: "var(--panel)" }}>
+          <SceneCells
+            id={`lb-${c.id}`}
+            zone={`review-lb-${c.id}`}
+            set={it.card}
+            cell={c}
+            onChange={p.onPatchCell}
+            vert
+            heightOf={() => 0}
+            expanded
+            label={cols.length > 1 ? (col) => <LineLabel dest={col.dest} /> : undefined}
+            list={{ bg: "var(--panel)" }}
+          />
+        </div>
+        <JudgeButtons on={j} onJudge={p.onJudge} />
+        {js.includes("ng") && <CommentInput cell={c} onPatch={p.onPatchCell} />}
+        {p.unCount > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button data-review-lb-jump="-1" onClick={() => p.onJump(-1)} style={lbJump}>
+              {Icon.chevronUp12}
+              {t("review.prev")}
+            </button>
+            <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
+              {t("review.unjudged")}
+              <b style={{ color: "var(--ink)", marginLeft: 3 }}>{p.unCount}</b>
+            </span>
+            <button data-review-lb-jump="1" onClick={() => p.onJump(1)} style={lbJump}>
+              {t("review.next")}
+              {Icon.chevronDown12}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const lbJump: React.CSSProperties = {
+  flex: 1,
+  height: 30,
+  borderRadius: 7,
+  border: "1px solid var(--accent)",
+  color: "var(--ink)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 4,
+  fontSize: "var(--text-xs)",
+};

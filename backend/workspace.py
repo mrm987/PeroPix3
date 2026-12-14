@@ -1290,14 +1290,24 @@ class Store:
 
             # ② 색인 — 파일이 없는 줄까지 (이름을 지을 때 「쓴 적 있는 이름」으로 센다)
             rows = self._rewrite_all(ws, fn)
-            # ③ 별표
+            # ③ 별표 · 검수 판정
             spec = self.load(ws)
-            starred = ((spec or {}).get("selection") or {}).get("starred")
+            sel = (spec or {}).get("selection") or {}
+            dirty = False
+            starred = sel.get("starred")
             if isinstance(starred, list):
                 now = [fn(str(x)) or x for x in starred]
                 if now != starred:
                     spec["selection"]["starred"] = now
-                    self.save(ws, spec)
+                    dirty = True
+            judge = sel.get("judge")
+            if isinstance(judge, dict):
+                nj = {(fn(str(k)) or k): v for k, v in judge.items()}
+                if nj != judge:
+                    spec["selection"]["judge"] = nj
+                    dirty = True
+            if dirty:
+                self.save(ws, spec)
             # ④ 워크스페이스 휴지통 — 되살리면 새 자리로 온다
             trash.remap_index(trash.trash_root(d), fn)
             # ⑤ 썸네일 캐시 — 이름이 경로에서 나온다 (`thumbs.flat_name`). 없으면 다시 구울 뿐이다
@@ -1559,6 +1569,9 @@ class Store:
         v = sel.get("starred")
         if isinstance(v, list):
             sel["starred"] = [moves.get(str(f), f) for f in v]
+        j = sel.get("judge")
+        if isinstance(j, dict):
+            sel["judge"] = {moves.get(str(k), k): x for k, x in j.items()}
 
     @staticmethod
     def _hand_selection(src: dict, dst: dict, moves: dict[str, str]) -> None:
@@ -1567,6 +1580,15 @@ class Store:
         ssel = src.get("selection")
         if not isinstance(ssel, dict) or not moves:
             return
+        # ★검수 판정도 같은 규칙이다 — 주는 쪽에서 빼고 받는 쪽에 넣는다
+        j = ssel.get("judge")
+        if isinstance(j, dict) and any(str(k) in moves for k in j):
+            ssel["judge"] = {k: x for k, x in j.items() if str(k) not in moves}
+            dsel = dst.get("selection")
+            if not isinstance(dsel, dict):
+                dsel = dst["selection"] = {}
+            dj = dsel.get("judge") if isinstance(dsel.get("judge"), dict) else {}
+            dsel["judge"] = {**dj, **{moves[str(k)]: x for k, x in j.items() if str(k) in moves}}
         v = ssel.get("starred")
         if not isinstance(v, list):
             return

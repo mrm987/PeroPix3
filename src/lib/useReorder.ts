@@ -222,6 +222,7 @@ const ramp = (d: number) => {
 export function useLaneReorder({
   scrollRef,
   vert = false,
+  grid = false,
   onMoveScene,
   onMoveCard,
 }: {
@@ -229,6 +230,9 @@ export function useLaneReorder({
   scrollRef: React.RefObject<HTMLElement | null>;
   /** 세로 모드인가 — 참이면 씬이 가로로 늘어서므로 축이 전부 뒤집힌다 */
   vert?: boolean;
+  /** 카드 안의 씬이 **여러 줄 격자**인가 (검수, `panels/ReviewGrid`) — 씬 자리를 줄과 앞뒤로 잡는다 (`slotInRows`).
+   *  카드는 그대로 위아래로 쌓인다 */
+  grid?: boolean;
   onMoveScene: (cellId: string, toCardId: string, toIndex: number) => void;
   onMoveCard: (cardId: string, toIndex: number) => void;
 }) {
@@ -280,6 +284,10 @@ export function useLaneReorder({
       // ★접힌 카드에는 줄이 안 그려져 자리를 고를 수 없다 — **그 카드의 끝**에 붙인다
       //   (접힌 블록에 칩을 떨궜을 때와 같은 규칙, CLAUDE.md)
       if (!rows.length) return { kind: "scene", cardId: id, index: -1 };
+      if (grid) {
+        const s = slotInRows(rows.map((el, i) => ({ i, r: el.getBoundingClientRect() })), x, y);
+        return { kind: "scene", cardId: id, index: s ? (s.after ? s.i + 1 : s.i) : rows.length };
+      }
       let i = rows.length;
       for (let k = 0; k < rows.length; k++) {
         if (at < mid(rows[k].getBoundingClientRect())) {
@@ -289,7 +297,7 @@ export function useLaneReorder({
       }
       return { kind: "scene", cardId: id, index: i };
     },
-    [scrollRef, vert],
+    [scrollRef, vert, grid],
   );
 
   const track = useCallback(

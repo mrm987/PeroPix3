@@ -15,6 +15,7 @@ import { onEveryWindow, queryAnyWindow } from "../lib/floatWin";
 import { toast } from "../store/toast";
 import { MAX_PER_IMAGE } from "../lib/anlas";
 import { costNow, countNow } from "../lib/costNow";
+import { useReviewPlan } from "../lib/review";
 import { usePrompt } from "../store/prompt";
 import { usageDuration, usageFullInSeconds, usageLow, usagePercent, usagePurchased, usageRefillPerHour } from "../lib/opusUsage";
 import { useCurrentSub, useSub } from "../store/sub";
@@ -72,9 +73,13 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
   const setPerSlot = useUi((s) => s.setPerSlot);
   /** ★잠긴 것은 생성에서 빠지므로 장 수도 그만큼 줄여야 한다. 거르는 규칙은 `gen.ts generateAll` 과 같다
    *  (`!cell.locked` — 카드 잠금은 씬 잠금의 묶음이다, `lib/sceneCards` 의 `cardLocked`). */
-  const slots = sceneSet
-    ? allScenes(sceneSet).filter((x) => !x.cell.locked).length
-    : 1;
+  /** ★★검수에서는 다시인 그림이 있는 씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 판정이 바뀌면 다시 그린다 */
+  const plan = useReviewPlan();
+  const slots = plan
+    ? plan.cells.size
+    : sceneSet
+      ? allScenes(sceneSet).filter((x) => !x.cell.locked).length
+      : 1;
   /** ★★**세는 자리는 `countNow` 하나다** — 순차 생성 모드의 인물 수까지 거기서 곱한다
    *  (`lib/costNow`). 여기서 따로 셈하면 푸터와 비용·조수가 갈린다. */
   const seqTimes = usePrompt((s) => (s.seqChars ? Math.max(1, s.chars.filter((c) => c.on).length) : 1));
@@ -88,8 +93,10 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
    *    모습이 달라서(빈 줄 대 자물쇠 붙은 줄) 같은 말로 묶으면 무엇을 하라는 건지 흐려진다.
    *  ★씬 세트 탭에서만 본다 — 그 밖의 자리는 씬이라는 것이 없어 언제나 한 장이다. */
   const noScenes = !!sceneSet && allScenes(sceneSet).length === 0;
-  const allLocked = !!sceneSet && !noScenes && slots === 0;
-  const cantGen = noScenes || allLocked;
+  const allLocked = !!sceneSet && !noScenes && !plan && slots === 0;
+  /** 검수에서 뽑을 씬이 없다 — 다시인 그림도 빈 씬도 없다 */
+  const reviewNothing = !!plan && !noScenes && slots === 0;
+  const cantGen = noScenes || allLocked || reviewNothing;
   /** 막힌 줄을 눌렀을 때 — **씬을 하나 만든다** (사용자 지시 2026-08-26).
    *
    *  ★★전부 잠긴 때도 **자물쇠를 대신 풀지 않는다.** 잠근 것은 사용자의 뜻이라 우리가
@@ -239,7 +246,9 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
           ? "gen.noScenes"
           : allLocked
             ? "gen.allLocked"
-            : blocked
+            : reviewNothing
+              ? "gen.reviewNothing"
+              : blocked
               ? "gen.overLimit"
               : noToken
                 ? "gen.needToken"
@@ -378,7 +387,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
           ★★**누르면 그 자리에서 풀린다** (사용자 지시 2026-08-26) — 토큰 안내가 설정으로
             데려가는 것과 같은 몸짓이다. 막힌 까닭만 알리고 가만히 있으면, 어디서 무엇을
             해야 하는지 사용자가 스스로 찾아야 한다. */}
-      {cantGen && (
+      {cantGen && !reviewNothing && (
         <button
           data-gen-noscenes
           onClick={addScene}
@@ -442,9 +451,17 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
           />
           <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-ghost)" }}>
             {/* ★순차 생성 모드면 **인물 수**가 한 칸 더 붙는다 — 곱셈이 눈에 맞아야 한다 */}
-            {seqTimes > 1
-              ? t("gen.slotsTimesSeq", { s: slots, p: perSlot, c: seqTimes, t: count })
-              : t("gen.slotsTimes", { s: slots, p: perSlot, t: count })}
+            {plan
+              ? // ★검수 — 다시인 그림이 있는 씬 수와 빈 씬 수를 따로 적는다
+                t(
+                  seqTimes > 1
+                    ? plan.empty ? "gen.reviewTimesEmptySeq" : "gen.reviewTimesSeq"
+                    : plan.empty ? "gen.reviewTimesEmpty" : "gen.reviewTimes",
+                  { n: plan.ng, e: plan.empty, p: perSlot, c: seqTimes, t: count },
+                )
+              : seqTimes > 1
+                ? t("gen.slotsTimesSeq", { s: slots, p: perSlot, c: seqTimes, t: count })
+                : t("gen.slotsTimes", { s: slots, p: perSlot, t: count })}
           </span>
           {/* ★★**이번 생성에 그림이 실린다**를 여기서 알린다 (사용자 지시 2026-09-21:
               *"생성 버튼쪽에 표시. 장 수 정하는 곳 우측에 표시하면 될듯"*). 「베이스 이미지」

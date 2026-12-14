@@ -17,6 +17,8 @@ import { randomSeed, rounds, type SeedMode } from "../lib/seedRounds";
 //   요청을 만들 때 한 번만 풀면 한 배치가 통째로 같은 태그로 나온다. 기능이 조용히 사라진다.
 import { resolveShot } from "../lib/wildcards";
 import { wildcardPools } from "./wildcards";
+import { clearFresh, reviewOn, reviewPlan } from "../lib/review";
+import { useReview } from "./review";
 export { randomSeed, rounds, SEED_MODES, type SeedMode } from "../lib/seedRounds";
 
 export type GenParams = {
@@ -247,8 +249,16 @@ export const useGen = create<S>((set, get) => ({
     // ★★**큐가 거절하면 생성 푸터에 남긴다** (사용자 제보 2026-09-30: *"2장 생성했는데 다 씬에 뜨지 않음"*).
     //   받아 주는 자리가 없어서 대기 칸만 잠깐 섰다 사라지고 아무 말이 없었다 (`useGen.error` → `GenerateFooter`).
     set({ error: "" });
+    /* ★★검수에서는 **다시인 그림이 있는 씬과 빈 씬만** 뽑는다 (사용자 결정 2026-12-14, `lib/review`).
+       뽑기 전에 그 씬들의 「새로」 표시를 뗀다 — 이번에 들어올 그림이 새로운 것이다 */
+    const only = reviewOn() ? reviewPlan(tab).cells : undefined;
+    if (only && !only.size) {
+      toast(t("gen.reviewNothing"), "warn");
+      return;
+    }
     try {
       const r = await queueGroup({
+        only,
         group: tab,
         workspace: ws.current,
         tabName: ws.activeTabOf()?.name ?? null,
@@ -268,6 +278,9 @@ export const useGen = create<S>((set, get) => ({
         toast(t(r.empty === "locked" ? "gen.allLocked" : "gen.noScenes"), "warn");
         return;
       }
+      /* ★넣은 씬들의 「새로」 표시를 떼고, 검수 카드가 새로 들어올 첫 그림을 보이게 한다 */
+      const cleared = clearFresh(tab, only ?? null);
+      useReview.getState().forget(cleared);
     } catch (e) {
       set({ error: String(e) });
       return;
@@ -288,6 +301,8 @@ export type GenSource = {
   images: Record<string, unknown>;
   /** 그 탭의 프롬프트 한 벌 (`usePrompt.snapshot` 과 같은 모양) */
   prompt: Parameters<typeof compilePrompt>[0] & { seqChars?: boolean };
+  /** 이 씬들만 뽑는다 (검수의 `reviewPlan`). 없으면 잠기지 않은 씬 전부 */
+  only?: Set<string>;
 };
 
 /** ★★씬 그룹 하나를 **한 바퀴** 큐에 넣는다 — 생성 버튼(`generateAll`)과 조수가 보고 있지 않은 씬 그룹에 넣는
@@ -302,7 +317,7 @@ export async function queueGroup(src: GenSource): Promise<{ queued: number } | {
   //   카드 잠금은 씬 잠금의 묶음이라 씬만 본다 (`lib/sceneCards` 의 `cardLocked`)
   // ★공통 접두는 **카드마다 다르다** (2026-08-11) — 그래서 씬을 카드와 함께 편다.
   const all = allScenes(tab);
-  const live = all.filter((x) => !x.cell.locked);
+  const live = all.filter((x) => !x.cell.locked && (!src.only || src.only.has(x.cell.id)));
   if (!live.length) return { empty: all.length ? "locked" : "none" };
 
   const raw = compilePrompt(src.prompt);

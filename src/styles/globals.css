@@ -207,3 +207,28 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
   /* ★움직임을 줄이라는 설정이면 **깜빡임 대신 흐린 고정**이다 — 그래도 경과 시간이 흐른다 */
   .think-dot { animation: none; opacity: 0.6; }
 }
+
+/* 검수의 미판정 찾기 (`panels/ReviewGrid`) — 찾아간 씬(더 없으면 지금 씬)을 잠깐 강조한다.
+   ★번지지 않는 테두리와 옅은 덮개가 **한 번** 켜졌다 사라진다. 카드 크기는 그대로다
+     (사용자 지시 2026-12-14: 스케일 없이 · 번지지 않게 · 한 번만). 붙이고 떼는 것은 `data-review-ping` 이다. */
+@keyframes review-hit {
+  0%       { box-shadow: 0 0 0 0 transparent; }
+  10%, 55% { box-shadow: 0 0 0 4px var(--accent); }
+  100%     { box-shadow: 0 0 0 0 transparent; }
+}
+@keyframes review-hitfill {
+  0%       { opacity: 0; }
+  10%, 55% { opacity: 0.2; }
+  100%     { opacity: 0; }
+}
+[data-review-ping] { animation: review-hit 1.2s ease-out; z-index: 3; }
+[data-review-ping]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: 0;
+  animation: review-hitfill 1.2s ease-out;
+}

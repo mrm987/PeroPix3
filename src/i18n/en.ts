@@ -431,6 +431,12 @@ export const en = {
     /** Every scene is locked, so there is nothing to generate (v2 index.html:15905) */
     noScenes: "No scenes. Click to add one.",
     allLocked: "Every scene is locked. Click to add a new one.",
+    /** Images review mode generates: per scene count for every scene with a retry image and every empty scene (`lib/review`) */
+    reviewTimes: "{n} retry × {p} = {t}",
+    reviewTimesEmpty: "{n} retry · {e} empty × {p} = {t}",
+    reviewTimesSeq: "{n} retry × {p} × {c} characters = {t}",
+    reviewTimesEmptySeq: "{n} retry · {e} empty × {p} × {c} characters = {t}",
+    reviewNothing: "No scene has a retry image and no scene is empty.",
     /** What the batch that just finished really cost (see `store/anlasMeter`) */
     costWrong: "The shown cost did not match. It showed {e} but {a} was charged.",
   },
@@ -1390,6 +1396,30 @@ export const en = {
     undoText: "text edit",
     undoImages: "image deletion",
     undoStar: "Star undone",
+    undoJudge: "Pick / retry",
+  },
+
+  /** Review on the generate screen (`panels/ReviewGrid`, mockup `docs/review-mode-mockup.html`) */
+  review: {
+    normal: "Normal",
+    review: "Review",
+    all: "All",
+    pick: "Pick",
+    retry: "Retry",
+    comment: "Comment (to AI)",
+    unjudged: "Unjudged",
+    prevUn: "Previous unjudged scene",
+    nextUn: "Next unjudged scene",
+    prev: "Previous",
+    next: "Next",
+    noneUp: "No more unjudged scenes above",
+    noneDown: "No more unjudged scenes below",
+    noneAny: "No unjudged scenes",
+    fresh: "New",
+    picked: "Picked {a}/{b}",
+    allPicked: "All picked",
+    prompt: "Scene prompt",
+    less: "Less",
   },
 
   scenes: {

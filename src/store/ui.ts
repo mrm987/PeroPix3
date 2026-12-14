@@ -231,6 +231,10 @@ type Persisted = {
    *  `right` 는 **세로 모드** — 큰 그림과 씬을 가운데에서 좌우로 양분한다. 세로로 긴 그림을
    *  뽑을 때 아래에 줄이 누우면 그림이 그만큼 작아지는데, 옆으로 보내면 높이를 다 쓴다. */
   laneSide: "bottom" | "right";
+  /** ★★생성 화면을 **검수**로 쓰나 (사용자 결정 2026-12-14, 시안 `docs/review-mode-mockup.html`).
+   *  켜면 큰 그림과 씬이 빠지고 씬마다 카드 한 장인 격자가 가운데를 채운다 (`panels/ReviewGrid`). 생성 버튼은 다시로 판정한
+   *  그림이 있는 씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 화면이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (`reviewOn`) */
+  review: boolean;
   /** 세로 모드에서 씬 **줄마다의 높이**(px) — 가로 모드의 줄 폭(`laneLineW`)과 짝이다. 칸의 아래 경계를 끌어 바꾸고, 넣을 곳이 열쇠다.
    *  없으면 기본값 (`laneLineHeight`).
    *  ★끄는 축이 두 번 바뀌었다: 높이 → 기둥 폭(`laneColW`, 사용자 지시 2026-11-10) → 다시 높이 (사용자 지시 2026-12-11).
@@ -316,6 +320,7 @@ const DEFAULTS: Persisted = {
   editorSfx: { style: "impact", size: 150, text: "쾅", cat: "general", lang: "ko" },
   editorBg: "dark",
   laneSide: "bottom",
+  review: false,
   laneWidth: 420,
   laneLineH: {},
   view: { cat: {}, fold: {}, tab: {}, hide: {}, frame: {}, pan: {} },
@@ -428,6 +433,7 @@ type S = Persisted & {
   /** 그 방향에서 마지막에 고른 크기를 적어 둔다 */
   setSizeLast: (dir: "landscape" | "portrait" | "square", wh: [number, number]) => void;
   setLaneSide: (v: "bottom" | "right") => void;
+  setReview: (v: boolean) => void;
   setLaneLineH: (dest: string, n: number) => void;
   /** 작업 상태 한 칸을 적어 둔다 (`view` 주석) */
   setView: <K extends keyof S["view"]>(kind: K, id: string, v: S["view"][K][string]) => void;
@@ -545,6 +551,10 @@ export const useUi = create<S>((set, get) => ({
   },
   setLaneSide: (v) => {
     set({ laneSide: v });
+    get().commitLayout();
+  },
+  setReview: (v) => {
+    set({ review: v });
     get().commitLayout();
   },
   // ★지금 보고 있는 모드의 몫만 바꾼다 (`PanelWidths` 의 ★★주)
@@ -733,7 +743,7 @@ export const useUi = create<S>((set, get) => ({
       laneHeight, artistH, artistOpen, artistColor, artistAlways, font, textScale, importPick, aiWidth, aiCollapsed,
       notifyDone, notifySound, notifyVolume, perSlot, curated, agentAuto, agentAskHard,
       tagSuggest, artistPrefix, weightHl, fmView, streamPreview, focusNewPending, saveFormat, enhanceLast, maskBrush, convertLast, editLast, editorBrush, editorText,
-      editorBubble, editorSfx, editorBg, sizeLast, laneSide, laneWidth, laneLineH, view } = get();
+      editorBubble, editorSfx, editorBg, sizeLast, laneSide, review, laneWidth, laneLineH, view } = get();
     try {
       localStorage.setItem(
         KEY,
@@ -781,6 +791,7 @@ export const useUi = create<S>((set, get) => ({
           editorBg,
           sizeLast,
           laneSide,
+          review,
           laneWidth,
           laneLineH,
           view,

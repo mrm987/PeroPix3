@@ -13,6 +13,7 @@ import { ask } from "../store/ask";
 import { useGen } from "../store/gen";
 import { Icon } from "../components/Icon";
 import { FolderOpenButton } from "../components/FolderOpenButton";
+import { TabTally } from "./ReviewGrid";
 
 /** 캔버스 탭 — **두 층이고, 두 층의 생김새가 다르다** (페로픽스파이 규칙 이식 2026-08-04).
  *
@@ -354,6 +355,8 @@ export function CanvasTabs({ part = "all" }: { part?: "all" | "top" | "sceneGrou
                     padding: "0 4px",
                   }}
                 />
+                {/* 검수일 때만 — 이 탭의 씬 중 선택한 그림이 있는 씬 수 */}
+                <TabTally tabId={c.id} />
                 {(spec.tabs?.length ?? 0) > 1 && (
                   <button
                     data-tab-close={c.id}

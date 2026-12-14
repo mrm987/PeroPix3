@@ -1,0 +1,125 @@
+/** ★★생성 화면의 **검수** — 씬마다 카드 한 장으로 보며 그림마다 선택 · 다시를 주는 보기 (사용자 결정 2026-12-14,
+ *  시안 `docs/review-mode-mockup.html`). 화면은 `panels/ReviewGrid`, 판정은 `store/workspace` 의 `selection.judge` 다.
+ *
+ *  ★판정은 그림마다다 (`ok` 선택 · `ng` 다시). 한 씬에 선택한 그림을 여럿 둘 수 있다 (바리에이션).
+ *  ★`new` 는 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landsInJudged`).
+ *  ★검수에서 생성을 누르면 **다시인 그림이 있는 씬과 빈 씬만** 씬당 장수만큼 뽑는다. 있던 그림 · 판정 · 코멘트는 그대로 두고
+ *    새 그림은 뒤에 쌓인다 — 다시는 생성해도 풀리지 않는다 (사용자 지시 2026-12-14). */
+import { useFloat } from "./floatWin";
+import { newestFirst, type Rec } from "./takes";
+import { usePreviews, withPreviews } from "../store/previews";
+import { useUi } from "../store/ui";
+import { allCells, allScenes, takesOfScene, useWs, type Judge, type SceneGroup, type Slot } from "../store/workspace";
+
+type Group = Extract<SceneGroup, { kind: "sceneGroup" }>;
+
+/** 씬 상태 — `empty` 그림 없음 · `un` 미판정 · `ng` 다시 · `ok` 선택 */
+export type SceneState = "empty" | "un" | "ng" | "ok";
+
+/** ★검수가 지금 켜져 있나 — 큰 그림이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (검수는 둘을 한 격자로 바꾸는 보기다) */
+export const reviewOn = (): boolean => {
+  const live = useFloat.getState().live;
+  return useUi.getState().review && !live.preview && !live.scene;
+};
+export const useReviewOn = (): boolean => {
+  const on = useUi((s) => s.review);
+  const split = useFloat((s) => !!s.live.preview || !!s.live.scene);
+  return on && !split;
+};
+
+/** 검수의 그림 차례 — ★**오래된 것이 앞**이다. 다시 생성한 그림이 뒤에 쌓인다 (씬 줄은 최신이 앞이다) */
+export const oldestFirst = (a: Rec, b: Rec) => newestFirst(b, a);
+
+/** 지금 워크스페이스의 그림 전부 (미저장 포함) */
+export const allTakes = (): Rec[] => {
+  const s = useWs.getState();
+  return withPreviews(s.records, s.current, usePreviews.getState().items);
+};
+
+/** 씬 하나의 그림 — 검수 차례 */
+export function reviewTakes(all: Rec[], group: Group, cell: Slot, cells = allCells(group)): Rec[] {
+  return [...takesOfScene(all, group, cells, cell)].sort(oldestFirst);
+}
+
+/** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 다시가 하나라도 있으면 다시, 선택이 있으면 선택이다.
+ *  예전부터 있던 판정 안 한 그림은 쓰지 않는 후보로 보고 넘어간다 (선택한 그림이 하나라도 있으면 선택) */
+export function stateOf(files: string[], judgeOf: (f: string) => Judge | undefined): SceneState {
+  if (!files.length) return "empty";
+  const js = files.map(judgeOf);
+  if (js.includes("new")) return "un";
+  if (js.includes("ng")) return "ng";
+  if (js.includes("ok")) return "ok";
+  return "un";
+}
+
+/** 카드에 처음 보일 그림 — 새로 들어온 첫 그림, 없으면 씬 상태와 같은 판정의 첫 그림 */
+export function defaultShown(files: string[], judgeOf: (f: string) => Judge | undefined): string | null {
+  if (!files.length) return null;
+  const fresh = files.find((f) => judgeOf(f) === "new");
+  if (fresh) return fresh;
+  const st = stateOf(files, judgeOf);
+  const want: Judge | undefined = st === "ok" ? "ok" : st === "ng" ? "ng" : undefined;
+  return files.find((f) => judgeOf(f) === want) ?? files[0];
+}
+
+/** ★★검수에서 생성할 씬 — 잠기지 않은 씬 중 **다시인 그림이 있는 씬과 빈 씬**. 생성 버튼 · 장 수 · 요금이 전부 이것을 센다 */
+export function reviewPlan(group: Group, all = allTakes()): { cells: Set<string>; ng: number; empty: number } {
+  const judgeOf = useWs.getState().judgeOf;
+  const cells = allCells(group);
+  const out = new Set<string>();
+  let ng = 0;
+  let empty = 0;
+  for (const { cell } of allScenes(group)) {
+    if (cell.locked) continue;
+    const takes = takesOfScene(all, group, cells, cell);
+    if (!takes.length) {
+      empty++;
+      out.add(cell.id);
+    } else if (takes.some((r) => judgeOf(r.file) === "ng")) {
+      ng++;
+      out.add(cell.id);
+    }
+  }
+  return { cells: out, ng, empty };
+}
+
+/** 생성 푸터가 그리는 동안 판정이 바뀌면 다시 그리도록 구독한다 — 검수가 꺼져 있으면 `null` */
+export function useReviewPlan(): ReturnType<typeof reviewPlan> | null {
+  const on = useReviewOn();
+  const group = useWs((s) => s.activeSceneGroup());
+  const records = useWs((s) => s.records);
+  const ws = useWs((s) => s.current);
+  useWs((s) => s.spec?.selection.judge);
+  const previews = usePreviews((s) => s.items);
+  if (!on || group?.kind !== "sceneGroup") return null;
+  return reviewPlan(group, withPreviews(records, ws, previews));
+}
+
+/** 위 줄 탭 하나의 선택한 씬 수 / 씬 수 — 그 탭의 씬 그룹 전부를 센다 */
+export function tabTally(tabId: string, all: Rec[]): { ok: number; n: number } {
+  const s = useWs.getState();
+  let ok = 0;
+  let n = 0;
+  for (const g of s.spec?.sceneGroups ?? []) {
+    if (g.kind !== "sceneGroup" || g.tabId !== tabId) continue;
+    const cells = allCells(g);
+    for (const cell of cells) {
+      n++;
+      if (stateOf(takesOfScene(all, g, cells, cell).map((r) => r.file), s.judgeOf) === "ok") ok++;
+    }
+  }
+  return { ok, n };
+}
+
+/** ★생성을 넣은 씬들의 「새로」 표시를 뗀다 — 이번에 들어올 그림이 새로운 것이다 (시안의 `generate`). 돌려주는 것은 그 씬들의 id */
+export function clearFresh(group: Group, only: Set<string> | null): string[] {
+  const s = useWs.getState();
+  const all = allTakes();
+  const cells = allCells(group);
+  const live = cells.filter((c) => !c.locked && (!only || only.has(c.id)));
+  const files = live
+    .flatMap((c) => takesOfScene(all, group, cells, c).map((r) => r.file))
+    .filter((f) => s.judgeOf(f) === "new");
+  if (files.length) s.clearNew(files);
+  return live.map((c) => c.id);
+}
