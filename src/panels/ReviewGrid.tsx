@@ -26,12 +26,12 @@ import { columnsOf } from "../lib/sceneLines";
 import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
-import { cardWOfCols, defaultShown, oldestFirst, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
+import { cardWOfCols, defaultShown, oldestFirst, passTake, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { sceneCardSave, takeSrc } from "./SceneLane";
 
-/** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림마다 통과 · 다시를 준다 (사용자 결정 2026-12-14,
+/** ★★생성 화면의 **검수** — 씬 하나를 카드 한 장으로 보며 그림에 통과, 씬에 다시를 준다 (사용자 결정 2026-12-14,
  *  시안 `docs/review-mode-mockup.html`). 규칙은 `lib/review`, 보기 상태는 `store/review` 다.
  *
  *  ★씬 영역과 큰 그림 자리를 **통째로 바꾼다** (`Canvas` 의 `SceneStage`). 프롬프트 패널 · 생성 버튼 · 카드덱은 그대로다.
@@ -61,7 +61,7 @@ const viewOf = (it: Item, shown: Record<string, string>, judgeOf: JudgeOf, runId
   const w = s?.startsWith(WAIT) ? it.waits.find((x) => WAIT + x.id === s) : undefined;
   if (w) return { wait: w };
   const d = defaultShown(it.files, judgeOf);
-  if (it.waits.length && (!d || stateOf(it.files, judgeOf) !== "un")) return { wait: it.waits.find((x) => x.id === runId) ?? it.waits[0] };
+  if (it.waits.length && (!d || stateOf(it.cell, it.files, judgeOf) !== "un")) return { wait: it.waits.find((x) => x.id === runId) ?? it.waits[0] };
   return d ? { file: d } : null;
 };
 /** 카드에 보이는 그림 — 대기 칸을 보이고 있으면 `null` (판정 · 크게 보기 · 지우기는 그림에만 걸린다) */
@@ -225,7 +225,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     }));
   }, [g, all, pending, ws]);
   const items = useMemo(() => secs.flatMap((s) => s.items), [secs]);
-  const st = (it: Item): SceneState => stateOf(it.files, judgeOf);
+  const st = (it: Item): SceneState => stateOf(it.cell, it.files, judgeOf);
   const shownFile = (it: Item) => shownOf(it, shown, judgeOf, runId);
   /** 씬 카드 필터 — 그 카드가 없어졌으면 전체 */
   const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
@@ -292,10 +292,17 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     useReview.getState().setShown(it.cell.id, file);
     useSceneFocus.getState().focus(it.cell.id, file);
   };
-  /** ★판정은 그림마다다. 같은 것을 다시 누르면 푼다 (`setJudge`). 판정한 그림이 그 카드에 보이고 그 씬이 골라진다 */
-  const doJudge = (it: Item, file: string, v: "ok" | "ng") => {
-    useWs.getState().setJudge([file], v);
+  /** ★★통과는 그 그림에, 다시는 씬에 준다 (`lib/review` 의 `passTake` · `redoScene`). 보던 그림이 그대로 보이고 그 씬이 골라진다 */
+  const doPass = (it: Item, file: string) => {
+    if (!g) return;
+    passTake(g.id, it.cell, it.files, file);
     show(it, file);
+  };
+  const doRedo = (it: Item, file = shownFile(it)) => {
+    if (!g || !it.files.length) return;
+    redoScene(g.id, it.cell, it.files);
+    if (file) show(it, file);
+    else select(it, null);
   };
   const patchCell = (it: Item, patch: Partial<Slot>) => {
     if (!g) return;
@@ -389,8 +396,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   };
 
   /** 키 · 휠 처리가 보는 지금 값 — 매달린 listener 는 한 번뿐이라 여기서 꺼내 쓴다 */
-  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove, resize });
-  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove, resize };
+  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doPass, doRedo, openLb, shownFile, lbRemove, resize });
+  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doPass, doRedo, openLb, shownFile, lbRemove, resize };
 
   /* ★★탭을 옮기면 그 탭 몫으로 담고 돌아오면 되살린다 — 씬(`SceneLane`)과 같은 규칙이다. 검수에서는 씬이 안 떠 있어
        여기서 한다. ★처음 뜰 때는 놓지 않는다 (일반과 검수를 오가도 고른 씬이 남는다) */
@@ -475,7 +482,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           L.step(e.key === "ArrowRight" ? 1 : -1);
         } else if ((e.key === "1" || e.key === "2") && it && L.focusFile) {
           e.preventDefault();
-          L.doJudge(it, L.focusFile, e.key === "1" ? "ok" : "ng");
+          if (e.key === "1") L.doPass(it, L.focusFile);
+          else L.doRedo(it, L.focusFile);
         } else if (e.key === "Escape") {
           e.preventDefault();
           useReview.getState().setLb(false);
@@ -489,9 +497,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
       if (e.key === "1" || e.key === "2") {
         const it = L.selIt;
         const f = it ? L.shownFile(it) : null;
-        if (!it || !f) return;
+        if (!it || !(e.key === "1" ? f : it.files.length)) return;
         e.preventDefault();
-        L.doJudge(it, f, e.key === "1" ? "ok" : "ng");
+        if (e.key === "1") L.doPass(it, f!);
+        else L.doRedo(it);
       } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         if (L.move(e.key === "ArrowRight" ? 1 : -1)) e.preventDefault();
       } else if (e.key === "Enter" && !e.isComposing) {
@@ -720,7 +729,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
                   gripOf={lane.gripProps}
                   onSelect={(it) => select(it)}
                   onOpen={openLb}
-                  onJudge={doJudge}
+                  onPass={doPass}
+                  onRedo={doRedo}
                   onRemoveImg={removeImg}
                   onPatchCell={patchCell}
                   onAddScene={addScene}
@@ -790,7 +800,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             onClose={() => useReview.getState().setLb(false)}
             onStep={step}
             onPick={(f) => show(lbIt, f)}
-            onJudge={(v) => doJudge(lbIt, focusFile, v)}
+            onPass={() => doPass(lbIt, focusFile)}
+            onRedo={() => doRedo(lbIt, focusFile)}
             onJump={jump}
             onPatchCell={(patch) => patchCell(lbIt, patch)}
             onRemove={lbRemove}
@@ -826,7 +837,8 @@ type SecProps = {
   gripOf: ReturnType<typeof useLaneReorder>["gripProps"];
   onSelect: (it: Item) => void;
   onOpen: (it: Item, file: string) => void;
-  onJudge: (it: Item, file: string, v: "ok" | "ng") => void;
+  onPass: (it: Item, file: string) => void;
+  onRedo: (it: Item) => void;
   onRemoveImg: (it: Item, file: string) => void;
   onPatchCell: (it: Item, patch: Partial<Slot>) => void;
   onAddScene: (card: SceneCard, h: number) => void;
@@ -841,7 +853,7 @@ function Section(p: SecProps) {
   const rename = useRename(card.name, (v) => onPatch({ name: v }));
   const grip = p.gripOf("card", card.id);
   const startDrag = useDragSource();
-  const picked = p.sec.items.filter((it) => stateOf(it.files, p.judgeOf) === "ok").length;
+  const picked = p.sec.items.filter((it) => stateOf(it.cell, it.files, p.judgeOf) === "ok").length;
   /** 접어 둔 카드도 생성은 돈다 — 배너에 생성 중 · 대기 수를 적는다 */
   const waiting = p.sec.items.reduce((n, it) => n + it.waits.length, 0);
   const running = p.sec.items.some((it) => it.waits.some((w) => w.id === p.runId));
@@ -987,12 +999,11 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const rec = k >= 0 ? it.recs[k] : undefined;
   const js = it.files.map(p.judgeOf);
   const j = k >= 0 ? js[k] : undefined;
-  const state = stateOf(it.files, p.judgeOf);
+  const state = stateOf(c, it.files, p.judgeOf);
   const fresh = js.includes("new");
   const editing = p.editing === c.id;
   const more = !!p.more[c.id];
-  const hasNg = js.includes("ng");
-  const redo = redoOf(c, js);
+  const redo = redoOf(it);
   const rename = useRename(c.name, (v) => p.onPatchCell(it, { name: v }));
   const grip = p.gripOf("scene", c.id);
   const cols = columnsOf(it.card);
@@ -1026,7 +1037,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
     ? "var(--accent)"
     : state === "ok"
       ? "color-mix(in srgb, var(--ok) 65%, var(--line))"
-      : state === "ng"
+      : state === "redo"
         ? "color-mix(in srgb, var(--err) 65%, var(--line))"
         : "var(--line)";
   /* 프롬프트 칸의 높이 — 접힌 동안은 잘라 보이고(`+n`), 고치는 동안은 카드 높이를 다 쓴다 */
@@ -1156,7 +1167,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                 </span>
               )}
             </span>
-            {(j === "ok" || j === "ng") && <JudgeMark v={j} size={22} at={7} />}
+            {j === "ok" && <PassMark size={22} at={7} />}
             {slots > 1 && (
               <span style={{ position: "absolute", left: 7, bottom: 7, display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)", pointerEvents: "none" }}>
                 <span style={{ display: "grid", color: "var(--ink-soft)" }}>{Icon.stack12}</span>
@@ -1170,7 +1181,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                           width: 6,
                           height: 6,
                           borderRadius: "50%",
-                          background: x === "ok" ? "var(--ok)" : x === "ng" ? "var(--err)" : "rgba(255,255,255,0.35)",
+                          background: x === "ok" ? "var(--ok)" : "rgba(255,255,255,0.35)",
                           boxShadow: n === pos ? "0 0 0 1.5px #fff" : undefined,
                         }}
                       />
@@ -1214,8 +1225,10 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: 1, minHeight: 0 } : null) }}>
-        {!editing && <JudgeButtons on={j} disabled={!file} onJudge={(v) => file && p.onJudge(it, file, v)} />}
-        {!editing && hasNg && <CommentInput cell={c} onPatch={(patch) => p.onPatchCell(it, patch)} />}
+        {!editing && (
+          <JudgeButtons pass={j === "ok"} redo={!!c.redo} noPass={!file} noRedo={!it.files.length} onPass={() => file && p.onPass(it, file)} onRedo={() => p.onRedo(it)} />
+        )}
+        {!editing && c.redo && it.files.length > 0 && <CommentInput cell={c} onPatch={(patch) => p.onPatchCell(it, patch)} />}
         <div
           onClick={(e) => {
             e.stopPropagation();
@@ -1274,8 +1287,8 @@ function LineLabel({ dest }: { dest: string }) {
   );
 }
 
-/** ★★생성을 누르면 이 씬을 다시 뽑나 — 다시인 그림이 하나라도 있고 잠기지 않은 씬이다 (`lib/review` 의 `reviewPlan` 과 같은 규칙) */
-const redoOf = (cell: Slot, js: (Judge | undefined)[]) => !cell.locked && js.includes("ng");
+/** ★★생성을 누르면 이 씬을 다시 뽑나 — 다시이고 잠기지 않은 씬이다 (`lib/review` 의 `reviewPlan` 과 같은 규칙) */
+const redoOf = (it: Item) => !!it.cell.redo && !it.cell.locked && it.files.length > 0;
 
 /** 다시 뽑는 씬의 표시 — ★보이는 그림의 판정이 아니라 **씬**의 것이다. 통과한 그림이 보이고 있으면 초록 표시만 남아서
  *  그 씬을 다시 뽑는다는 것을 알 수 없었다 (사용자 지적 2026-12-15) */
@@ -1292,12 +1305,11 @@ function RedoTag() {
   );
 }
 
-/** 그림 오른쪽 위의 판정 표시 — 통과는 초록 원의 체크, 다시는 빨간 원의 화살표 */
-function JudgeMark({ v, size, at }: { v: "ok" | "ng"; size: number; at: number }) {
-  const big = size >= 28;
+/** 통과한 그림의 표시 — 그림 오른쪽 위, 초록 원의 체크 */
+function PassMark({ size, at }: { size: number; at: number }) {
   return (
     <span
-      data-review-mark={v}
+      data-review-mark="ok"
       style={{
         position: "absolute",
         right: at,
@@ -1308,19 +1320,20 @@ function JudgeMark({ v, size, at }: { v: "ok" | "ng"; size: number; at: number }
         display: "grid",
         placeItems: "center",
         color: "#fff",
-        background: v === "ok" ? "var(--ok)" : "var(--err)",
+        background: "var(--ok)",
         pointerEvents: "none",
       }}
     >
-      {v === "ok" ? (big ? Icon.check16 : Icon.check13) : big ? Icon.retry16 : Icon.retry13}
+      {size >= 28 ? Icon.check16 : Icon.check13}
     </span>
   );
 }
 
-function JudgeButtons({ on, disabled, onJudge }: { on: Judge | undefined; disabled?: boolean; onJudge: (v: "ok" | "ng") => void }) {
+/** 통과 · 다시 — ★통과는 **보이는 그림**의 것이고 다시는 **씬**의 것이라, 어느 그림을 보고 있어도 다시는 같은 상태다 (사용자 결정 2026-12-15).
+ *  그래서 둘이 함께 켜질 수 있다 (통과한 그림은 두고 더 뽑는 씬) */
+function JudgeButtons(p: { pass: boolean; redo: boolean; noPass?: boolean; noRedo?: boolean; onPass: () => void; onRedo: () => void }) {
   const t = useI18n((s) => s.t);
-  const btn = (v: "ok" | "ng", label: string, key: string) => {
-    const lit = on === v;
+  const btn = (v: "ok" | "redo", label: string, key: string, lit: boolean, disabled: boolean | undefined, run: () => void) => {
     const col = v === "ok" ? "var(--ok)" : "var(--err)";
     return (
       <button
@@ -1329,7 +1342,7 @@ function JudgeButtons({ on, disabled, onJudge }: { on: Judge | undefined; disabl
         disabled={disabled}
         onClick={(e) => {
           e.stopPropagation();
-          onJudge(v);
+          run();
         }}
         style={{
           flex: 1,
@@ -1353,13 +1366,13 @@ function JudgeButtons({ on, disabled, onJudge }: { on: Judge | undefined; disabl
   };
   return (
     <div style={{ display: "flex", gap: 6 }}>
-      {btn("ok", t("review.pick"), "1")}
-      {btn("ng", t("review.retry"), "2")}
+      {btn("ok", t("review.pick"), "1", p.pass, p.noPass, p.onPass)}
+      {btn("redo", t("review.retry"), "2", p.redo && !p.noRedo, p.noRedo, p.onRedo)}
     </div>
   );
 }
 
-/** 코멘트 — ★씬마다 하나다 (사용자 지시 2026-12-14). 다시인 그림이 있을 때만 보이고, 없어도 지우지 않는다 */
+/** 코멘트 — ★씬마다 하나다 (사용자 지시 2026-12-14). 다시인 씬에서만 보이고, 다시를 꺼도 지우지 않는다 */
 function CommentInput({ cell, onPatch }: { cell: Slot; onPatch: (patch: Partial<Slot>) => void }) {
   const t = useI18n((s) => s.t);
   const now = cell.comment ?? "";
@@ -1404,7 +1417,8 @@ function Lightbox(p: {
   onClose: () => void;
   onStep: (d: 1 | -1) => void;
   onPick: (f: string) => void;
-  onJudge: (v: "ok" | "ng") => void;
+  onPass: () => void;
+  onRedo: () => void;
   onJump: (d: 1 | -1) => void;
   onPatchCell: (patch: Partial<Slot>) => void;
   onRemove: () => void;
@@ -1518,7 +1532,7 @@ function Lightbox(p: {
                 style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", borderRadius: 4 }}
               />
             )}
-            {(j === "ok" || j === "ng") && <JudgeMark v={j} size={30} at={12} />}
+            {j === "ok" && <PassMark size={30} at={12} />}
           </div>
         </div>
         <div data-review-lb-actions style={{ minWidth: 0 }}>
@@ -1541,9 +1555,9 @@ function Lightbox(p: {
             {pad3(it.no)}
           </span>
           <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-          {(j === "ok" || j === "ng") && (
-            <span style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-semi)", padding: "2px 8px", borderRadius: 5, color: "#fff", background: j === "ok" ? "var(--ok)" : "var(--err)" }}>
-              {j === "ok" ? t("review.pick") : t("review.retry")}
+          {j === "ok" && (
+            <span style={{ flexShrink: 0, fontSize: "var(--text-2xs)", fontWeight: "var(--w-semi)", padding: "2px 8px", borderRadius: 5, color: "#fff", background: "var(--ok)" }}>
+              {t("review.pick")}
             </span>
           )}
         </div>
@@ -1552,7 +1566,7 @@ function Lightbox(p: {
             {p.tabName} · {it.card.name}
             {it.files.length > 1 ? ` · ${k + 1}/${it.files.length}` : ""}
           </span>
-          {redoOf(c, js) && (
+          {redoOf(it) && (
             <span style={{ marginLeft: "auto", flexShrink: 0 }}>
               <RedoTag />
             </span>
@@ -1568,8 +1582,8 @@ function Lightbox(p: {
                 style={{ position: "relative", width: 62, aspectRatio: String(p.ratio), borderRadius: 4, opacity: n === k ? 1 : 0.5, outline: `2px solid ${n === k ? "var(--ink)" : "transparent"}`, outlineOffset: 1, background: "var(--panel)" }}
               >
                 <img src={takeSrc(r, p.base, p.ws, true)} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", borderRadius: 4 }} />
-                {(js[n] === "ok" || js[n] === "ng") && (
-                  <span style={{ position: "absolute", right: -4, top: -4, width: 13, height: 13, borderRadius: "50%", background: js[n] === "ok" ? "var(--ok)" : "var(--err)" }} />
+                {js[n] === "ok" && (
+                  <span style={{ position: "absolute", right: -4, top: -4, width: 13, height: 13, borderRadius: "50%", background: "var(--ok)" }} />
                 )}
               </button>
             ))}
@@ -1590,8 +1604,8 @@ function Lightbox(p: {
             list={{ bg: "var(--panel)" }}
           />
         </div>
-        <JudgeButtons on={j} onJudge={p.onJudge} />
-        {js.includes("ng") && <CommentInput cell={c} onPatch={p.onPatchCell} />}
+        <JudgeButtons pass={j === "ok"} redo={!!c.redo} onPass={p.onPass} onRedo={p.onRedo} />
+        {c.redo && <CommentInput cell={c} onPatch={p.onPatchCell} />}
         {p.unCount > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <button data-review-lb-jump="-1" onClick={() => p.onJump(-1)} style={lbJump}>

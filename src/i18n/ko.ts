@@ -440,12 +440,12 @@ export const ko: Dict = {
     /** 씬이 있는데 전부 잠겨 있으면 조용히 아무 일도 안 하던 자리 (v2 index.html:15905) */
     noScenes: "씬이 없습니다. 눌러서 씬을 추가하세요.",
     allLocked: "모든 씬이 잠겨 있습니다. 눌러서 새 씬을 추가하세요.",
-    /** 검수에서 뽑는 장 수 — 다시인 그림이 있는 씬 · 빈 씬마다 씬당 장수만큼 (`lib/review`) */
+    /** 검수에서 뽑는 장 수 — 다시인 씬 · 빈 씬마다 씬당 장수만큼 (`lib/review`) */
     reviewTimes: "다시 {n} × {p} = {t}장",
     reviewTimesEmpty: "다시 {n} · 빈 씬 {e} × {p} = {t}장",
     reviewTimesSeq: "다시 {n} × {p} × 인물 {c} = {t}장",
     reviewTimesEmptySeq: "다시 {n} · 빈 씬 {e} × {p} × 인물 {c} = {t}장",
-    reviewNothing: "다시인 그림이 있는 씬도, 빈 씬도 없습니다.",
+    reviewNothing: "다시인 씬도, 빈 씬도 없습니다.",
     /** ★방금 끝난 배치가 **실제로 나간 값**. 예상과 같으면 숫자만, 다르면 둘 다 (`store/anlasMeter`) */
     /** ★요금 계산이 틀렸을 때만 뜬다. 맞을 때는 아무것도 안 띄운다 (`store/anlasMeter`) */
     costWrong: "요금 표시가 실제와 달랐습니다. {e} 로 보였는데 {a} 가 나갔습니다.",

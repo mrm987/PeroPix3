@@ -124,7 +124,6 @@ export const Icon = {
   check13: s(<path d="M4.5 12.5 9 17l10.5-10" />, 13, { strokeWidth: 2.6 }),
   check16: s(<path d="M4.5 12.5 9 17l10.5-10" />, 16, { strokeWidth: 2.6 }),
   retry13: s(<><path d="M20 5v5h-5" /><path d="M19.4 13a7.6 7.6 0 1 1-1.7-6.4L20 10" /></>, 13, { strokeWidth: 2.4 }),
-  retry16: s(<><path d="M20 5v5h-5" /><path d="M19.4 13a7.6 7.6 0 1 1-1.7-6.4L20 10" /></>, 16, { strokeWidth: 2.4 }),
   /** 여러 장 — 검수 카드에서 한 씬에 그림이 둘 이상일 때 */
   stack12: s(<><rect x="7.5" y="3.5" width="13" height="13" rx="1.8" /><path d="M16.5 20.5H5.3a1.8 1.8 0 0 1-1.8-1.8V7.5" /></>, 12, { strokeWidth: 2 }),
   star: s(<path d={STAR_D} />),

@@ -433,7 +433,7 @@ export const ja: Dict = {
     reviewTimesEmpty: "やり直し{n} ・ 空のシーン{e} × {p} = {t}枚",
     reviewTimesSeq: "やり直し{n} × {p} × キャラ{c}人 = {t}枚",
     reviewTimesEmptySeq: "やり直し{n} ・ 空のシーン{e} × {p} × キャラ{c}人 = {t}枚",
-    reviewNothing: "やり直しの画像があるシーンも、空のシーンもありません。",
+    reviewNothing: "やり直しのシーンも、空のシーンもありません。",
     /** 直前のバッチで実際にかかった値 (`store/anlasMeter`) */
     costWrong: "表示された料金と実際が異なりました。{e} と表示されましたが {a} が使われました。",
   },

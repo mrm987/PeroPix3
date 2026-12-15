@@ -84,12 +84,15 @@ export type Slot = {
   /** 접어 두면 머리만 남는다 (블록과 같은 규칙) */
   open?: boolean;
   locked?: boolean;
-  /** 검수 코멘트 — 씬에 하나다. 다시로 판정한 그림이 있을 때 보인다 (`panels/ReviewGrid`). 복제하면 따라가지 않는다 */
+  /** ★★검수의 **「다시」** — 그림이 아니라 씬에 붙는다 (사용자 결정 2026-12-15). 검수에서 생성하면 이 씬을 다시 뽑는다 (`lib/review`).
+   *  복제하면 따라가지 않는다 */
+  redo?: boolean;
+  /** 검수 코멘트 — 씬에 하나다. 「다시」인 씬에서 보인다 (`panels/ReviewGrid`). 복제하면 따라가지 않는다 */
   comment?: string;
 };
 
-/** 검수 판정 — `ok` 통과 · `ng` 다시 · `new` 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`) */
-export type Judge = "ok" | "ng" | "new";
+/** 그림마다의 검수 판정 — `ok` 통과 · `new` 판정한 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`). 「다시」는 씬의 것이다 (`Slot.redo`) */
+export type Judge = "ok" | "new";
 
 /** 옛 슬롯을 블록으로 — ★칸 하나는 **블록 하나**다 (`slotBlock`, 2026-08-20).
  *
@@ -323,12 +326,15 @@ type S = {
   isStarred: (file: string) => boolean;
   /** 검수 판정 (미저장 그림은 그 그림에 붙는다) */
   judgeOf: (file: string) => Judge | undefined;
-  /** 통과(`ok`) · 다시(`ng`)를 준다. 같은 판정을 다시 주면 지운다. `Ctrl+Z` 로 되돌린다 */
-  setJudge: (files: string[], v: "ok" | "ng") => void;
+  /** 씬 하나의 판정을 고친다 — 그림마다의 것(`patch`, `null` 은 지운다)과 씬의 「다시」를 한 번에. `Ctrl+Z` 한 번으로 함께 돌아온다.
+   *  ★무엇을 켜고 끄는지의 규칙은 `lib/review` 의 `passTake` · `redoScene` 이다 */
+  judgeScene: (groupId: string, cellId: string, patch: Record<string, Judge | null>, redo: boolean) => void;
   /** 판정을 그때 상태로 되돌린다 — 되돌리기 로그가 담아 둔 길이다 */
   restoreJudge: (before: Record<string, Judge>) => void;
   /** 「새로」 표시를 뗀다 (판정은 아니다 — 되돌리기 목록에 안 넣는다, `lib/review` 의 `clearFresh`) */
   clearNew: (files: string[]) => void;
+  /** 그림을 다 지운 씬의 「다시」를 끈다 — 다시 뽑을 그림이 없으니 빈 씬이다 (`lib/review` 의 `clearFresh`, 되돌리기 목록에 안 넣는다) */
+  dropRedo: (groupId: string, cellIds: string[]) => void;
   /** 「새 탭으로 복제」 — 그림 한 장을 **씬 하나짜리 새 탭**으로 옮긴다 (원본은 그대로).
    *  돌려주는 것은 그림이 앉은 자리(새 파일 · 그 씬의 id). 만들 수 없으면 null.
    *
@@ -483,9 +489,43 @@ function withJudge(spec: Spec, patch: Record<string, Judge | null>): Spec {
   return { ...spec, selection: { ...spec.selection, judge: next } };
 }
 
-/** ★★판정한 그림이 있는 씬에 새 그림이 들어왔나 — 그러면 그 그림은 「새로」(`new`)다 (`lib/review`).
+/** 그 씬들의 「다시」를 고친 spec */
+function withRedo(spec: Spec, groupId: string, cellIds: Set<string>, redo: boolean): Spec {
+  return {
+    ...spec,
+    sceneGroups: spec.sceneGroups.map((g) =>
+      g.id !== groupId || g.kind !== "sceneGroup"
+        ? g
+        : {
+            ...g,
+            cards: g.cards.map((k) =>
+              k.cells.some((c) => cellIds.has(c.id)) ? { ...k, cells: k.cells.map((c) => (cellIds.has(c.id) ? { ...c, redo: redo || undefined } : c)) } : k,
+            ),
+          },
+    ),
+  };
+}
+
+/** ★★3.8.0 은 「다시」를 **그림에** 적었다 (`judge[파일] = "ng"`). 다시인 그림이 하나라도 있으면 그 씬을 다시 뽑았으므로,
+ *  그 씬에 「다시」를 켜고 그림의 것은 지운다 (사용자 결정 2026-12-15). 어느 씬의 그림인지는 기록이 안다 */
+function adoptRedo(spec: Spec, records: Rec[]): Spec {
+  const judge = (spec.selection?.judge ?? {}) as Record<string, string>;
+  const old = new Set(Object.keys(judge).filter((f) => judge[f] === "ng"));
+  if (!old.size) return spec;
+  let next = withJudge(spec, Object.fromEntries([...old].map((f) => [f, null])));
+  const mine = records.filter((r) => old.has(r.file));
+  for (const g of spec.sceneGroups) {
+    if (g.kind !== "sceneGroup") continue;
+    const cells = allCells(g);
+    const hit = cells.filter((c) => takesOfScene(mine, g, cells, c).length > 0).map((c) => c.id);
+    if (hit.length) next = withRedo(next, g.id, new Set(hit), true);
+  }
+  return next;
+}
+
+/** ★★판정한 씬(통과한 그림이 있거나 「다시」인 씬)에 새 그림이 들어왔나 — 그러면 그 그림은 「새로」(`new`)다 (`lib/review`).
  *  생성 버튼 · 조수 · MCP 어느 길로 뽑았든 그림이 들어오는 자리는 여기(`addRecord`)와 미저장 그림(`previews.add`)뿐이라
- *  두 곳에서 본다. 판정한 그림이 하나도 없는 씬은 표시하지 않는다 (처음 뽑은 그림은 어차피 다 미판정이다) */
+ *  두 곳에서 본다. 판정하지 않은 씬은 표시하지 않는다 (처음 뽑은 그림은 어차피 다 미판정이다) */
 function landsInJudged(r: Rec): boolean {
   const s = useWs.getState();
   const g = s.spec?.sceneGroups.find((x) => x.id === r.scene_group_id);
@@ -494,11 +534,7 @@ function landsInJudged(r: Rec): boolean {
   const cell = cells.find((c) => c.id === r.cell_id);
   if (!cell) return false;
   const all = withPreviews(s.records, s.current, usePreviews.getState().items);
-  return takesOfScene(all, g, cells, cell).some((x) => {
-    if (x.file === r.file) return false;
-    const j = s.judgeOf(x.file);
-    return j === "ok" || j === "ng";
-  });
+  return cell.redo || takesOfScene(all, g, cells, cell).some((x) => x.file !== r.file && s.judgeOf(x.file) === "ok");
 }
 
 /** 탭이 다른 워크스페이스로 **옮겨지는 중**인 워크스페이스 이름 — 그동안 그 spec 의 자동 저장을 멈춘다
@@ -566,7 +602,7 @@ async function reload(get: () => S, set: (p: Partial<S>) => void): Promise<void>
   const r = await api<{ spec: Spec | null; records: Rec[]; recovered?: string | null }>(`/api/workspaces/${encodeURIComponent(name)}`);
   noteRecovered(name, r.recovered);
   if (!r.spec || get().current !== name) return;
-  const spec = keepView(migrate(r.spec), get().spec);   // ★보고 있는 탭은 화면이 정본이다 (`keepView`)
+  const spec = keepView(migrate(r.spec, r.records), get().spec);   // ★보고 있는 탭은 화면이 정본이다 (`keepView`)
   clearUndo();
   set({ spec, records: dedupeByFile(r.records ?? []) });
   usePrompt.getState().load(promptOf(spec, activeGroupOf(spec)));
@@ -764,7 +800,7 @@ async function renamePlace(
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: nm }) },
       ));
     if (get().current === cur) {
-      set({ spec: keepView(migrate(r.spec), get().spec), records: dedupeByFile(r.records ?? []) });
+      set({ spec: keepView(migrate(r.spec, r.records), get().spec), records: dedupeByFile(r.records ?? []) });
       // ★보던 장·고른 장도 경로로 적혀 있다 — 안 옮기면 씬에서 보던 자리를 잃는다
       if (r.moved) useSceneFocus.getState().remap(r.moves ?? {});
     }
@@ -888,9 +924,12 @@ const newSpec = (name: string): Spec => ({
   selection: { starred: [] },
 });
 
+/** 서버에서 온 워크스페이스를 지금 구조로 — 층과 프롬프트(`liftLayers`)에 이어 검수의 「다시」(`adoptRedo`)를 옮긴다 */
+const migrate = (spec: Spec, records: Rec[] | undefined): Spec => adoptRedo(liftLayers(spec), records ?? []);
+
 /** 옛 워크스페이스를 새 구조로 옮긴다 — **탭에 프롬프트가 없으면 spec.prompt 를 씨앗으로.**
  *  ★조용히 버리지 않는다. 예전 워크스페이스의 프롬프트가 사라지면 사용자가 알아챌 방법이 없다. */
-function migrate(spec: Spec): Spec {
+function liftLayers(spec: Spec): Spec {
   let changed = false;
   // ★카드 층 이전 (2026-08-11). 옛 세트 탭은 `cells`·`prefix` 를 **직접** 들었다.
   //   그것을 **카드 한 장**으로 감싼다 — 아무것도 안 잃고, 열면 지금까지와 똑같이 보인다.
@@ -1255,7 +1294,7 @@ export const useWs = create<S>((set, get) => ({
         toast(t("gate.readFailed", { name }), "warn");
         return;
       }
-      const spec = migrate(r.spec);
+      const spec = migrate(r.spec, r.records);
       clearUndo(); // ★다른 워크스페이스의 파일·블록을 되살리면 안 된다
       const tabs = get().openWs.includes(name) ? get().openWs : [...get().openWs, name];
       saveTabs(tabs);
@@ -1484,27 +1523,41 @@ export const useWs = create<S>((set, get) => ({
     queueSave(get);
   },
 
-  setJudge(files, v) {
+  judgeScene(groupId, cellId, patch, redo) {
     const spec = get().spec;
-    if (!spec || files.length === 0) return;
+    const g = spec?.sceneGroups.find((x) => x.id === groupId);
+    const cell = g?.kind === "sceneGroup" ? allCells(g).find((c) => c.id === cellId) : undefined;
+    if (!spec || !cell) return;
     // ★미저장 그림은 경로가 없어 판정을 그 그림(메모리)에 붙인다 — 저장하면 `saveTake` 가 옮겨 적는다
-    const pv = files.filter(isPreviewFile);
-    const real = files.filter((f) => !isPreviewFile(f));
-    const before = spec.selection.judge ?? {};
-    const pvBack = pv.length ? usePreviews.getState().judge(pv, v) : null;
+    const pick = (pv: boolean) => Object.fromEntries(Object.entries(patch).filter(([f]) => isPreviewFile(f) === pv));
+    const real = pick(false);
+    const cur = spec.selection.judge ?? {};
+    const was = Object.fromEntries(Object.keys(real).map((f) => [f, cur[f] ?? null]));
+    const pvBack = usePreviews.getState().judge(pick(true));
+    const write = (p: Record<string, Judge | null>, r: boolean) => {
+      const now = get().spec;
+      if (!now) return;
+      set({ spec: withRedo(withJudge(now, p), groupId, new Set([cellId]), r) });
+      queueSave(get);
+    };
     pushUndo(t("common.undoJudge"), () => {
-      pvBack?.();
-      if (real.length) get().restoreJudge(before);
+      pvBack();
+      write(was, !!cell.redo);
     });
-    if (!real.length) return;
-    set({ spec: withJudge(spec, Object.fromEntries(real.map((f) => [f, before[f] === v ? null : v]))) });
-    queueSave(get);
+    write(real, redo);
   },
 
   restoreJudge(before) {
     const spec = get().spec;
     if (!spec) return;
     set({ spec: { ...spec, selection: { ...spec.selection, judge: before } } });
+    queueSave(get);
+  },
+
+  dropRedo(groupId, cellIds) {
+    const spec = get().spec;
+    if (!spec || !cellIds.length) return;
+    set({ spec: withRedo(spec, groupId, new Set(cellIds), false) });
     queueSave(get);
   },
 
@@ -2038,7 +2091,7 @@ export const useWs = create<S>((set, get) => ({
       void carryEditor(cur, r.moves, to);
       if (get().current === cur) {
         // ★옮기는 동안 사용자가 다른 탭을 열었을 수 있다 — 그 자리를 지킨다 (`keepView` 의 ★★주)
-        const next = keepView(migrate(r.spec), get().spec);
+        const next = keepView(migrate(r.spec, r.records), get().spec);
         clearUndo();   // ★옮겨 간 블록·그림을 되살리면 안 된다
         set({ spec: next, records: dedupeByFile(r.records ?? []) });
         usePrompt.getState().load(promptOf(next, activeGroupOf(next)));
@@ -2101,7 +2154,7 @@ export const useWs = create<S>((set, get) => ({
         /* ★★**보고 있는 탭은 화면이 정본이다** (사용자 지적 2026-08-28: *"옮긴 탭으로 들어갔는데
              옮기는 게 완료된 후에 강제로 원래 있던 탭이 열림"*). 옮기는 동안에는 자동 저장을
              멈추므로 그 사이에 바꾼 탭이 파일에 없다 — 서버 것을 통째로 대입하면 뒤로 끌려간다. */
-        const next = keepView(migrate(r.spec), get().spec);
+        const next = keepView(migrate(r.spec, r.records), get().spec);
         set({ spec: next, records: dedupeByFile(r.records ?? []) });
         usePrompt.getState().load(promptOf(next, activeGroupOf(next)));
       }
@@ -2247,9 +2300,9 @@ export const useWs = create<S>((set, get) => ({
     // ★발급기가 없는 옛 탭은 지금 있는 최대 번호 + 1 부터 이어 받는다.
     //   ★탭 전체에서 센다 — 카드마다 세면 두 카드가 같은 번호를 갖는다
     const seq = tab.cellSeq ?? maxCellNum(allCells(tab)) + 1;
-    // ★검수 코멘트는 그 씬의 것이라 복제에 따라가지 않는다
+    // ★검수의 「다시」와 코멘트는 그 씬의 것이라 복제에 따라가지 않는다
     const cell: Slot = opts.from
-      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name, comment: undefined }
+      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name, redo: undefined, comment: undefined }
       : {
           id: `c${seq}`,
           /* ★★이름 규칙은 **모든 층이 같다** (사용자 지시 2026-08-27) — 「새 씬」이고,

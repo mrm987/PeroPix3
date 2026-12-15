@@ -73,7 +73,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
   const setPerSlot = useUi((s) => s.setPerSlot);
   /** ★잠긴 것은 생성에서 빠지므로 장 수도 그만큼 줄여야 한다. 거르는 규칙은 `gen.ts generateAll` 과 같다
    *  (`!cell.locked` — 카드 잠금은 씬 잠금의 묶음이다, `lib/sceneCards` 의 `cardLocked`). */
-  /** ★★검수에서는 다시인 그림이 있는 씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 판정이 바뀌면 다시 그린다 */
+  /** ★★검수에서는 다시인 씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 판정이 바뀌면 다시 그린다 */
   const plan = useReviewPlan();
   const slots = plan
     ? plan.cells.size
@@ -94,7 +94,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
    *  ★씬 세트 탭에서만 본다 — 그 밖의 자리는 씬이라는 것이 없어 언제나 한 장이다. */
   const noScenes = !!sceneSet && allScenes(sceneSet).length === 0;
   const allLocked = !!sceneSet && !noScenes && !plan && slots === 0;
-  /** 검수에서 뽑을 씬이 없다 — 다시인 그림도 빈 씬도 없다 */
+  /** 검수에서 뽑을 씬이 없다 — 다시인 씬도 빈 씬도 없다 */
   const reviewNothing = !!plan && !noScenes && slots === 0;
   const cantGen = noScenes || allLocked || reviewNothing;
   /** 막힌 줄을 눌렀을 때 — **씬을 하나 만든다** (사용자 지시 2026-08-26).
@@ -452,12 +452,12 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
           <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-ghost)" }}>
             {/* ★순차 생성 모드면 **인물 수**가 한 칸 더 붙는다 — 곱셈이 눈에 맞아야 한다 */}
             {plan
-              ? // ★검수 — 다시인 그림이 있는 씬 수와 빈 씬 수를 따로 적는다
+              ? // ★검수 — 다시인 씬 수와 빈 씬 수를 따로 적는다
                 t(
                   seqTimes > 1
                     ? plan.empty ? "gen.reviewTimesEmptySeq" : "gen.reviewTimesSeq"
                     : plan.empty ? "gen.reviewTimesEmpty" : "gen.reviewTimes",
-                  { n: plan.ng, e: plan.empty, p: perSlot, c: seqTimes, t: count },
+                  { n: plan.redo, e: plan.empty, p: perSlot, c: seqTimes, t: count },
                 )
               : seqTimes > 1
                 ? t("gen.slotsTimesSeq", { s: slots, p: perSlot, c: seqTimes, t: count })

@@ -70,8 +70,8 @@ type S = {
   discard: (files: string[]) => () => void;
   /** 여러 장의 별표를 켜고 끄고 **도로 되돌리는 함수**를 돌려준다 (`workspace.setStars` 의 되돌리기) */
   star: (files: string[], on: boolean) => () => void;
-  /** 여러 장에 통과 · 다시를 준다 (같은 판정이면 지운다). 되돌리는 함수를 돌려준다 (`workspace.setJudge`) */
-  judge: (files: string[], v: "ok" | "ng") => () => void;
+  /** 그림마다의 검수 판정을 고친다 (`null` 은 지운다). 되돌리는 함수를 돌려준다 (`workspace.judgeScene`) */
+  judge: (patch: Record<string, Judge | null>) => () => void;
   /** 「새로」 표시를 뗀다 (`workspace.clearNew`) */
   clearNew: (files: string[]) => void;
   /** **파일로 저장** — 보통 생성과 같은 이름 규칙을 쓴다 (`/api/save-preview`).
@@ -140,10 +140,10 @@ export const usePreviews = create<S>((set, get) => ({
     return () => set({ items: get().items.map((x) => (before.has(x.file) ? { ...x, starred: before.get(x.file) } : x)) });
   },
 
-  judge(files, v) {
-    const touched = new Set(files);
-    const before = new Map(get().items.filter((x) => touched.has(x.file)).map((x) => [x.file, x.judge]));
-    set({ items: get().items.map((x) => (touched.has(x.file) ? { ...x, judge: x.judge === v ? undefined : v } : x)) });
+  judge(patch) {
+    const before = new Map(get().items.filter((x) => x.file in patch).map((x) => [x.file, x.judge]));
+    if (!before.size) return () => {};
+    set({ items: get().items.map((x) => (before.has(x.file) ? { ...x, judge: patch[x.file] ?? undefined } : x)) });
     return () => set({ items: get().items.map((x) => (before.has(x.file) ? { ...x, judge: before.get(x.file) } : x)) });
   },
 

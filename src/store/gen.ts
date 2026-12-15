@@ -249,7 +249,7 @@ export const useGen = create<S>((set, get) => ({
     // ★★**큐가 거절하면 생성 푸터에 남긴다** (사용자 제보 2026-09-30: *"2장 생성했는데 다 씬에 뜨지 않음"*).
     //   받아 주는 자리가 없어서 대기 칸만 잠깐 섰다 사라지고 아무 말이 없었다 (`useGen.error` → `GenerateFooter`).
     set({ error: "" });
-    /* ★★검수에서는 **다시인 그림이 있는 씬과 빈 씬만** 뽑는다 (사용자 결정 2026-12-14, `lib/review`).
+    /* ★★검수에서는 **다시인 씬과 빈 씬만** 뽑는다 (사용자 결정 2026-12-14, `lib/review`).
        뽑기 전에 그 씬들의 「새로」 표시를 뗀다 — 이번에 들어올 그림이 새로운 것이다 */
     const only = reviewOn() ? reviewPlan(tab).cells : undefined;
     if (only && !only.size) {

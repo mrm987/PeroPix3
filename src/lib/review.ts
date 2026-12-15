@@ -1,9 +1,10 @@
-/** ★★생성 화면의 **검수** — 씬마다 카드 한 장으로 보며 그림마다 통과 · 다시를 주는 보기 (사용자 결정 2026-12-14,
+/** ★★생성 화면의 **검수** — 씬마다 카드 한 장으로 보며 통과 · 다시를 주는 보기 (사용자 결정 2026-12-14,
  *  시안 `docs/review-mode-mockup.html`). 화면은 `panels/ReviewGrid`, 판정은 `store/workspace` 의 `selection.judge` 다.
  *
- *  ★판정은 그림마다다 (`ok` 통과 · `ng` 다시). 한 씬에 통과한 그림을 여럿 둘 수 있다 (바리에이션).
- *  ★`new` 는 판정한 그림이 있는 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landsInJudged`).
- *  ★검수에서 생성을 누르면 **다시인 그림이 있는 씬과 빈 씬만** 씬당 장수만큼 뽑는다. 있던 그림 · 판정 · 코멘트는 그대로 두고
+ *  ★★**통과는 그림마다, 다시는 씬마다**다 (사용자 결정 2026-12-15, 시안 `docs/review-judge-mockup.html`). 카드에는 한 장만 보이는데 다시가
+ *    그림에 붙어 있으면, 다른 그림을 보는 동안 그 씬을 다시 뽑는다는 것을 알 수 없었다. 한 씬에 통과한 그림은 여럿 둘 수 있다 (바리에이션).
+ *  ★`new` 는 판정한 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landsInJudged`).
+ *  ★검수에서 생성을 누르면 **다시인 씬과 빈 씬만** 씬당 장수만큼 뽑는다. 있던 그림 · 판정 · 코멘트는 그대로 두고
  *    새 그림은 뒤에 쌓인다 — 다시는 생성해도 풀리지 않는다 (사용자 지시 2026-12-14). */
 import { useFloat } from "./floatWin";
 import { newestFirst, type Rec } from "./takes";
@@ -13,8 +14,8 @@ import { allCells, allScenes, takesOfScene, useWs, type Judge, type SceneGroup, 
 
 type Group = Extract<SceneGroup, { kind: "sceneGroup" }>;
 
-/** 씬 상태 — `empty` 그림 없음 · `un` 미판정 · `ng` 다시 · `ok` 통과 */
-export type SceneState = "empty" | "un" | "ng" | "ok";
+/** 씬 상태 — `empty` 그림 없음 · `un` 미판정 · `redo` 다시 · `ok` 통과 */
+export type SceneState = "empty" | "un" | "redo" | "ok";
 
 /** ★검수가 지금 켜져 있나 — 큰 그림이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (검수는 둘을 한 격자로 바꾸는 보기다) */
 export const reviewOn = (): boolean => {
@@ -41,46 +42,56 @@ export function reviewTakes(all: Rec[], group: Group, cell: Slot, cells = allCel
   return [...takesOfScene(all, group, cells, cell)].sort(oldestFirst);
 }
 
-/** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 다시가 하나라도 있으면 다시, 통과가 있으면 통과다.
+/** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 씬이 다시면 다시, 통과한 그림이 있으면 통과다.
  *  예전부터 있던 판정 안 한 그림은 쓰지 않는 후보로 보고 넘어간다 (통과한 그림이 하나라도 있으면 통과) */
-export function stateOf(files: string[], judgeOf: (f: string) => Judge | undefined): SceneState {
+export function stateOf(cell: Slot, files: string[], judgeOf: (f: string) => Judge | undefined): SceneState {
   if (!files.length) return "empty";
   const js = files.map(judgeOf);
   if (js.includes("new")) return "un";
-  if (js.includes("ng")) return "ng";
+  if (cell.redo) return "redo";
   if (js.includes("ok")) return "ok";
   return "un";
 }
 
-/** 카드에 처음 보일 그림 — 새로 들어온 첫 그림, 없으면 씬 상태와 같은 판정의 첫 그림 */
-export function defaultShown(files: string[], judgeOf: (f: string) => Judge | undefined): string | null {
-  if (!files.length) return null;
-  const fresh = files.find((f) => judgeOf(f) === "new");
-  if (fresh) return fresh;
-  const st = stateOf(files, judgeOf);
-  const want: Judge | undefined = st === "ok" ? "ok" : st === "ng" ? "ng" : undefined;
-  return files.find((f) => judgeOf(f) === want) ?? files[0];
+/** ★통과 — **그림 한 장**에 준다. 이미 통과면 푼다. 주면 그 씬은 정한 것이라 「다시」와 남은 「새로」가 함께 풀린다 */
+export function passTake(groupId: string, cell: Slot, files: string[], file: string): void {
+  const s = useWs.getState();
+  const on = s.judgeOf(file) !== "ok";
+  const patch: Record<string, Judge | null> = on ? Object.fromEntries(files.filter((f) => s.judgeOf(f) === "new").map((f) => [f, null])) : {};
+  s.judgeScene(groupId, cell.id, { ...patch, [file]: on ? "ok" : null }, on ? false : !!cell.redo);
 }
 
-/** ★★검수에서 생성할 씬 — 잠기지 않은 씬 중 **다시인 그림이 있는 씬과 빈 씬**. 생성 버튼 · 장 수 · 요금이 전부 이것을 센다 */
-export function reviewPlan(group: Group, all = allTakes()): { cells: Set<string>; ng: number; empty: number } {
-  const judgeOf = useWs.getState().judgeOf;
+/** ★다시 — **씬**에 준다. 통과한 그림은 그대로 둔다 (한 장은 쓰고 더 뽑는 경우). 켜져 있으면 끈다.
+ *  ★새로 들어온 그림이 있으면 끄지 않고 「새로」만 뗀다 — 새 그림도 마음에 안 들어서 또 누른 것이다 */
+export function redoScene(groupId: string, cell: Slot, files: string[]): void {
+  const s = useWs.getState();
+  const fresh = files.filter((f) => s.judgeOf(f) === "new");
+  s.judgeScene(groupId, cell.id, Object.fromEntries(fresh.map((f) => [f, null])), fresh.length > 0 || !cell.redo);
+}
+
+/** 카드에 처음 보일 그림 — 새로 들어온 첫 그림, 없으면 통과한 첫 그림, 그것도 없으면 첫 그림 */
+export function defaultShown(files: string[], judgeOf: (f: string) => Judge | undefined): string | null {
+  if (!files.length) return null;
+  return files.find((f) => judgeOf(f) === "new") ?? files.find((f) => judgeOf(f) === "ok") ?? files[0];
+}
+
+/** ★★검수에서 생성할 씬 — 잠기지 않은 씬 중 **다시인 씬과 빈 씬**. 생성 버튼 · 장 수 · 요금이 전부 이것을 센다 */
+export function reviewPlan(group: Group, all = allTakes()): { cells: Set<string>; redo: number; empty: number } {
   const cells = allCells(group);
   const out = new Set<string>();
-  let ng = 0;
+  let redo = 0;
   let empty = 0;
   for (const { cell } of allScenes(group)) {
     if (cell.locked) continue;
-    const takes = takesOfScene(all, group, cells, cell);
-    if (!takes.length) {
+    if (!takesOfScene(all, group, cells, cell).length) {
       empty++;
       out.add(cell.id);
-    } else if (takes.some((r) => judgeOf(r.file) === "ng")) {
-      ng++;
+    } else if (cell.redo) {
+      redo++;
       out.add(cell.id);
     }
   }
-  return { cells: out, ng, empty };
+  return { cells: out, redo, empty };
 }
 
 /** 검수 카드 사이 · 카드 폭의 하한 — 하한보다 좁으면 씬 이름이 버튼에 밀려 안 보인다 */
@@ -103,7 +114,6 @@ export function useReviewPlan(): ReturnType<typeof reviewPlan> | null {
   const group = useWs((s) => s.activeSceneGroup());
   const records = useWs((s) => s.records);
   const ws = useWs((s) => s.current);
-  useWs((s) => s.spec?.selection.judge);
   const previews = usePreviews((s) => s.items);
   if (!on || group?.kind !== "sceneGroup") return null;
   return reviewPlan(group, withPreviews(records, ws, previews));
@@ -119,7 +129,7 @@ export function tabTally(tabId: string, all: Rec[]): { ok: number; n: number } {
     const cells = allCells(g);
     for (const cell of cells) {
       n++;
-      if (stateOf(takesOfScene(all, g, cells, cell).map((r) => r.file), s.judgeOf) === "ok") ok++;
+      if (stateOf(cell, takesOfScene(all, g, cells, cell).map((r) => r.file), s.judgeOf) === "ok") ok++;
     }
   }
   return { ok, n };
@@ -135,5 +145,6 @@ export function clearFresh(group: Group, only: Set<string> | null): string[] {
     .flatMap((c) => takesOfScene(all, group, cells, c).map((r) => r.file))
     .filter((f) => s.judgeOf(f) === "new");
   if (files.length) s.clearNew(files);
+  s.dropRedo(group.id, live.filter((c) => c.redo && !takesOfScene(all, group, cells, c).length).map((c) => c.id));
   return live.map((c) => c.id);
 }

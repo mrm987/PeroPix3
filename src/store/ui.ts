@@ -232,8 +232,8 @@ type Persisted = {
    *  뽑을 때 아래에 줄이 누우면 그림이 그만큼 작아지는데, 옆으로 보내면 높이를 다 쓴다. */
   laneSide: "bottom" | "right";
   /** ★★생성 화면을 **검수**로 쓰나 (사용자 결정 2026-12-14, 시안 `docs/review-mode-mockup.html`).
-   *  켜면 큰 그림과 씬이 빠지고 씬마다 카드 한 장인 격자가 가운데를 채운다 (`panels/ReviewGrid`). 생성 버튼은 다시로 판정한
-   *  그림이 있는 씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 화면이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (`reviewOn`) */
+   *  켜면 큰 그림과 씬이 빠지고 씬마다 카드 한 장인 격자가 가운데를 채운다 (`panels/ReviewGrid`). 생성 버튼은 다시인
+   *  씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 화면이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (`reviewOn`) */
   review: boolean;
   /** 검수 카드의 크기 — 카드 폭의 하한(px)이다. 카드는 남는 폭을 나눠 가지므로 이 값이 열 수를 정한다 (`lib/review` 의 `reviewCols`).
    *  필터 줄의 − + 와 Ctrl+휠이 열 하나씩 바꾼다 (사용자 지시 2026-12-15) */

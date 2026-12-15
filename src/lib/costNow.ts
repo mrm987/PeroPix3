@@ -26,7 +26,7 @@ import { reviewOn, reviewPlan } from "./review";
 export function slotsNow(): number {
   const tab = useWs.getState().activeSceneGroup();
   if (tab?.kind !== "sceneGroup") return 1;
-  // ★검수에서는 다시인 그림이 있는 씬과 빈 씬만 뽑는다 (`gen.ts generateAll` 과 같은 `reviewPlan`)
+  // ★검수에서는 다시인 씬과 빈 씬만 뽑는다 (`gen.ts generateAll` 과 같은 `reviewPlan`)
   if (reviewOn()) return reviewPlan(tab).cells.size;
   return allScenes(tab).filter((x) => !x.cell.locked).length;
 }

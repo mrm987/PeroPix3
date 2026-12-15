@@ -436,7 +436,7 @@ export const en = {
     reviewTimesEmpty: "{n} retry · {e} empty × {p} = {t}",
     reviewTimesSeq: "{n} retry × {p} × {c} characters = {t}",
     reviewTimesEmptySeq: "{n} retry · {e} empty × {p} × {c} characters = {t}",
-    reviewNothing: "No scene has a retry image and no scene is empty.",
+    reviewNothing: "No scene is set to retry and no scene is empty.",
     /** What the batch that just finished really cost (see `store/anlasMeter`) */
     costWrong: "The shown cost did not match. It showed {e} but {a} was charged.",
   },
