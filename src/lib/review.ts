@@ -83,6 +83,20 @@ export function reviewPlan(group: Group, all = allTakes()): { cells: Set<string>
   return { cells: out, ng, empty };
 }
 
+/** 검수 카드 사이 · 카드 폭의 하한 — 하한보다 좁으면 씬 이름이 버튼에 밀려 안 보인다 */
+export const REVIEW_GAP = 10;
+export const REVIEW_CARD_MIN = 220;
+
+/** 격자 폭 `w` 에 카드(하한 `cardW`)가 몇 열 서나 — CSS `repeat(auto-fill, minmax(cardW, 1fr))` 와 같은 셈 */
+export const reviewCols = (w: number, cardW: number): number => Math.max(1, Math.floor((w + REVIEW_GAP) / (cardW + REVIEW_GAP)));
+
+/** 딱 `cols` 열이 서는 카드 폭 하한 — ★그 열 수가 나오는 범위의 **가운데**를 준다. 끝값을 주면 창이 1px 줄어도 열이 바뀐다 */
+export const cardWOfCols = (w: number, cols: number): number => {
+  const hi = (w + REVIEW_GAP) / cols - REVIEW_GAP;
+  const lo = (w + REVIEW_GAP) / (cols + 1) - REVIEW_GAP;
+  return Math.max(REVIEW_CARD_MIN, Math.floor((hi + lo) / 2));
+};
+
 /** 생성 푸터가 그리는 동안 판정이 바뀌면 다시 그리도록 구독한다 — 검수가 꺼져 있으면 `null` */
 export function useReviewPlan(): ReturnType<typeof reviewPlan> | null {
   const on = useReviewOn();

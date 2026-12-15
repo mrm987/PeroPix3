@@ -1462,6 +1462,8 @@ export const ko: Dict = {
     noneDown: "아래쪽에 미판정 씬이 더 없습니다",
     noneAny: "미판정 씬이 없습니다",
     fresh: "새로",
+    /** 생성을 누르면 다시 뽑는 씬의 표시. 카드에 보이는 그림의 판정과 상관없이 씬에 붙는다 (`ReviewGrid` 의 `RedoTag`) */
+    redo: "씬 다시 생성",
     picked: "통과 {a}/{b}",
     allPicked: "전부 통과",
     /** 미저장 중 통과한 그림을 한 번에 파일로 저장 (`ReviewGrid` 의 필터 줄) */

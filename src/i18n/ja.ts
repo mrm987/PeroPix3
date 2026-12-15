@@ -1412,6 +1412,7 @@ export const ja: Dict = {
     noneDown: "下に未判定のシーンはもうありません",
     noneAny: "未判定のシーンはありません",
     fresh: "新着",
+    redo: "シーンを再生成",
     picked: "合格 {a}/{b}",
     allPicked: "すべて合格",
     saveOk: "合格 {n}枚を保存",

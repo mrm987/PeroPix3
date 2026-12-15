@@ -26,7 +26,7 @@ import { columnsOf } from "../lib/sceneLines";
 import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
-import { defaultShown, oldestFirst, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
+import { cardWOfCols, defaultShown, oldestFirst, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { sceneCardSave, takeSrc } from "./SceneLane";
@@ -240,6 +240,50 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   const stageRef = useRef<HTMLDivElement>(null);
   const lbWrapRef = useRef<HTMLDivElement>(null);
   const lastScroll = useRef(0);
+  /** 격자의 안쪽 폭과 보이는 높이 — 카드 크기(열 수)와 그림 높이의 상한이 여기서 나온다 */
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const m = () => setArea({ w: el.clientWidth - 24, h: el.clientHeight });
+    m();
+    const ro = observeSize(el, m);
+    return () => ro.disconnect();
+  }, []);
+  /** ★★카드 크기 — 열 하나씩 바꾼다 (사용자 지시 2026-12-15). 카드가 남는 폭을 나눠 가져서, 폭을 조금씩 바꾸면 화면이 안 바뀌는 구간이 생긴다.
+   *  ★그림은 씬 이름 줄과 통과/다시 버튼이 함께 보이는 높이까지만 커진다(`maxImgH`). 그보다 열을 줄여도 그림이 안 커지므로 거기서 멈춘다 */
+  const cardW = useUi((u) => u.reviewCardW);
+  const maxImgH = Math.max(320, area.h - 110);
+  const cols = reviewCols(area.w, cardW);
+  const maxCols = reviewCols(area.w, REVIEW_CARD_MIN);
+  const minCols = Math.min(maxCols, reviewCols(area.w, maxImgH * ratio + 20));
+  const canSize = (d: 1 | -1) => area.w > 0 && (d > 0 ? cols > minCols : cols < maxCols);
+  /** 크기를 바꿔도 보던 카드가 제자리에 있게 — 바꾸기 전 그 카드의 가운데 높이를 적어 두고, 그려진 뒤에 맞춘다 */
+  const keep = useRef<{ cell: string; y: number } | null>(null);
+  const midOf = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    return (r.top + r.bottom) / 2;
+  };
+  /** `at` 은 커서 아래의 카드다 (Ctrl+휠). 없으면 고른 씬이 보일 때 그 씬, 아니면 화면 가운데에 가장 가까운 카드 */
+  const resize = (d: 1 | -1, at?: HTMLElement | null) => {
+    const box = scrollRef.current;
+    if (!box || !canSize(d)) return;
+    const b = box.getBoundingClientRect();
+    const seen = [...box.querySelectorAll<HTMLElement>("[data-review-card]")].filter((x) => {
+      const r = x.getBoundingClientRect();
+      return r.bottom > b.top && r.top < b.bottom;
+    });
+    const mid = (b.top + b.bottom) / 2;
+    const el = at ?? seen.find((x) => x.dataset.reviewCard === focusCell) ?? seen.sort((x, y) => Math.abs(midOf(x) - mid) - Math.abs(midOf(y) - mid))[0];
+    keep.current = el ? { cell: el.dataset.reviewCard!, y: midOf(el) } : null;
+    useUi.getState().setReviewCardW(cardWOfCols(area.w, cols - d));
+  };
+  useLayoutEffect(() => {
+    const k = keep.current;
+    keep.current = null;
+    const el = k && scrollRef.current?.querySelector<HTMLElement>(`[data-review-card="${CSS.escape(k.cell)}"]`);
+    if (k && el) scrollRef.current!.scrollTop += midOf(el) - k.y;
+  }, [cardW]);
   /** 방향키로 옮긴 씬 — 그려진 뒤에 보이게 굴린다 */
   const scrollReq = useRef<string | null>(null);
 
@@ -345,8 +389,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   };
 
   /** 키 · 휠 처리가 보는 지금 값 — 매달린 listener 는 한 번뿐이라 여기서 꺼내 쓴다 */
-  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove });
-  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove };
+  const live = useRef({ lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove, resize });
+  live.current = { lb, items, nav, selIt, focusFile, step, move, jump, cycle, doJudge, openLb, shownFile, lbRemove, resize };
 
   /* ★★탭을 옮기면 그 탭 몫으로 담고 돌아오면 되살린다 — 씬(`SceneLane`)과 같은 규칙이다. 검수에서는 씬이 안 떠 있어
        여기서 한다. ★처음 뜰 때는 놓지 않는다 (일반과 검수를 오가도 고른 씬이 남는다) */
@@ -462,10 +506,12 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     return onEveryWindow("keydown", onKey);
   }, []);
 
-  /* 휠 — 카드 그림 위면 그 씬의 그림을 바꾸고(그림이 둘 이상일 때만), 라이트박스면 앞뒤 그림.
+  /* 휠 — 카드 그림 위면 그 씬의 그림을 바꾸고(그림이 둘 이상일 때만), 라이트박스면 앞뒤 그림. Ctrl+휠은 카드 크기다.
      ★창에 매달고 커서 자리로 고른다 (휠 래칭, `lib/wheelAt`). 격자를 굴리던 중이면(150ms 안) 그림을 안 바꾼다 —
        굴리다가 커서가 그림 위를 지날 때마다 바뀌면 안 된다 */
   useEffect(() => {
+    /** Ctrl+휠이 모이는 양 — 트랙패드의 벌리기는 잘게 여러 번 온다. 한 칸 몫이 모이면 열 하나를 바꾼다 */
+    let acc = 0;
     const onWheel = (e: WheelEvent) => {
       const L = live.current;
       if (L.lb) {
@@ -476,8 +522,15 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
       }
       const box = scrollRef.current;
       if (!box || !wheelIsOver(box, e)) return;
-      // ★웹뷰 자체가 커지지 않게 — 격자에는 확대가 없다
-      if (e.ctrlKey || e.metaKey) return e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        // ★웹뷰 자체가 커지지 않게
+        e.preventDefault();
+        acc = Math.sign(e.deltaY) === Math.sign(acc) ? acc + e.deltaY : e.deltaY;
+        if (Math.abs(acc) < 40) return;
+        L.resize(acc < 0 ? 1 : -1, box.ownerDocument.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-review-card]"));
+        acc = 0;
+        return;
+      }
       if (e.deltaY === 0 || win.performance.now() - lastScroll.current < 150) return;
       const hit = box.ownerDocument.elementFromPoint(e.clientX, e.clientY);
       const imgEl = hit?.closest<HTMLElement>("[data-review-img]");
@@ -610,6 +663,19 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           <button data-review-jump="1" data-tip={t("review.nextUn")} onClick={() => jump(1)} style={{ ...iconBtn, width: 24, height: 24, color: "var(--ink-soft)" }}>
             {Icon.chevronDown12}
           </button>
+          <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 4px", flexShrink: 0 }} />
+          {([-1, 1] as const).map((d) => (
+            <button
+              key={d}
+              data-review-size={d}
+              data-tip={t(d > 0 ? "scenes.viewIn" : "scenes.viewOut")}
+              disabled={!canSize(d)}
+              onClick={() => resize(d)}
+              style={{ ...iconBtn, width: 24, height: 24, color: "var(--ink-soft)", opacity: canSize(d) ? 1 : 0.35 }}
+            >
+              {d > 0 ? Icon.plus12 : Icon.minus12}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -636,6 +702,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
                   groupId={g.id}
                   chars={chars}
                   ratio={ratio}
+                  cardW={cardW}
+                  maxImgH={maxImgH}
                   base={base}
                   ws={ws}
                   judgeOf={judgeOf}
@@ -738,6 +806,9 @@ type SecProps = {
   groupId: string;
   chars: { name: string }[];
   ratio: number;
+  /** 카드 폭의 하한 (`useUi.reviewCardW`) 과 그림 높이의 상한 */
+  cardW: number;
+  maxImgH: number;
   base: string;
   ws: string;
   judgeOf: JudgeOf;
@@ -790,7 +861,7 @@ function Section(p: SecProps) {
     measure();
     const ro = observeSize(el, measure);
     return () => ro.disconnect();
-  }, [folded, p.sec.items.length, p.editing]);
+  }, [folded, p.sec.items.length, p.editing, p.cardW]);
 
   return (
     <div data-scene-card={card.id}>
@@ -854,7 +925,7 @@ function Section(p: SecProps) {
         </div>
       </div>
       {!folded && (
-        <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10, alignItems: "start" }}>
+        <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(min(${p.cardW}px, 100%), 1fr))`, gap: REVIEW_GAP, alignItems: "start" }}>
           {p.sec.items.map((it, i) => (
             <Tile key={it.cell.id} {...p} it={it} dropBefore={sceneAt === i} />
           ))}
@@ -921,6 +992,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const editing = p.editing === c.id;
   const more = !!p.more[c.id];
   const hasNg = js.includes("ng");
+  const redo = redoOf(c, js);
   const rename = useRename(c.name, (v) => p.onPatchCell(it, { name: v }));
   const grip = p.gripOf("scene", c.id);
   const cols = columnsOf(it.card);
@@ -987,7 +1059,10 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       }}
     >
       {p.dropBefore && <Mark />}
-      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 9px", minWidth: 0 }}>
+      <div
+        data-review-head={redo ? "redo" : ""}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 9px", minWidth: 0, borderRadius: "8px 8px 0 0", ...(redo ? { background: "color-mix(in srgb, var(--err) 26%, var(--panel))" } : null) }}
+      >
         <span data-scene-grip={c.id} {...grip} onClick={(e) => e.stopPropagation()} style={{ ...grip.style, display: "grid", color: "var(--ink-faint)", marginRight: -2, flexShrink: 0 }}>
           {Icon.grip}
         </span>
@@ -1032,7 +1107,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
               if (file) p.onOpen(it, file);
               else p.onSelect(it);
             }}
-            style={{ position: "relative", aspectRatio: String(p.ratio), borderRadius: 5, overflow: "hidden", background: "var(--bg)", cursor: file ? "zoom-in" : "default" }}
+            style={{ position: "relative", aspectRatio: String(p.ratio), width: "100%", maxWidth: p.maxImgH * p.ratio, alignSelf: "center", borderRadius: 5, overflow: "hidden", background: "var(--bg)", cursor: file ? "zoom-in" : "default" }}
           >
             {rec && near && (
               <img
@@ -1073,11 +1148,14 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                 {run ? t("slots.running") : t("slots.queued")}
               </div>
             )}
-            {j === "new" && (
-              <span style={{ position: "absolute", left: 7, top: 7, padding: "4px 6px", borderRadius: 5, background: "var(--accent)", color: "#fff", fontSize: 10, lineHeight: 1, fontWeight: "var(--w-bold)", pointerEvents: "none" }}>
-                {t("review.fresh")}
-              </span>
-            )}
+            <span style={{ position: "absolute", left: 7, top: 7, display: "flex", gap: 4, pointerEvents: "none" }}>
+              {redo && !wait && <RedoTag />}
+              {j === "new" && (
+                <span style={{ padding: "4px 6px", borderRadius: 5, background: "var(--accent)", color: "#fff", fontSize: 10, lineHeight: 1, fontWeight: "var(--w-bold)", display: "grid", placeItems: "center" }}>
+                  {t("review.fresh")}
+                </span>
+              )}
+            </span>
             {(j === "ok" || j === "ng") && <JudgeMark v={j} size={22} at={7} />}
             {slots > 1 && (
               <span style={{ position: "absolute", left: 7, bottom: 7, display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)", pointerEvents: "none" }}>
@@ -1192,6 +1270,24 @@ function LineLabel({ dest }: { dest: string }) {
   return (
     <span style={{ width: 54, flexShrink: 0, padding: "5px 2px", fontSize: "var(--text-2xs)", color: "var(--ink-faint)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
       <DestName dest={dest} />
+    </span>
+  );
+}
+
+/** ★★생성을 누르면 이 씬을 다시 뽑나 — 다시인 그림이 하나라도 있고 잠기지 않은 씬이다 (`lib/review` 의 `reviewPlan` 과 같은 규칙) */
+const redoOf = (cell: Slot, js: (Judge | undefined)[]) => !cell.locked && js.includes("ng");
+
+/** 다시 뽑는 씬의 표시 — ★보이는 그림의 판정이 아니라 **씬**의 것이다. 통과한 그림이 보이고 있으면 초록 표시만 남아서
+ *  그 씬을 다시 뽑는다는 것을 알 수 없었다 (사용자 지적 2026-12-15) */
+function RedoTag() {
+  const t = useI18n((s) => s.t);
+  return (
+    <span
+      data-review-redo
+      style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "3px 7px 3px 5px", borderRadius: 5, background: "var(--err)", color: "#fff", fontSize: "var(--text-2xs)", lineHeight: 1.2, fontWeight: "var(--w-bold)", whiteSpace: "nowrap" }}
+    >
+      {Icon.retry13}
+      {t("review.redo")}
     </span>
   );
 }
@@ -1451,9 +1547,16 @@ function Lightbox(p: {
             </span>
           )}
         </div>
-        <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
-          {p.tabName} · {it.card.name}
-          {it.files.length > 1 ? ` · ${k + 1}/${it.files.length}` : ""}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
+          <span style={{ minWidth: 0 }}>
+            {p.tabName} · {it.card.name}
+            {it.files.length > 1 ? ` · ${k + 1}/${it.files.length}` : ""}
+          </span>
+          {redoOf(c, js) && (
+            <span style={{ marginLeft: "auto", flexShrink: 0 }}>
+              <RedoTag />
+            </span>
+          )}
         </div>
         {it.files.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

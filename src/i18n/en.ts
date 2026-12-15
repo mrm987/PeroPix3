@@ -1416,6 +1416,8 @@ export const en = {
     noneDown: "No more unjudged scenes below",
     noneAny: "No unjudged scenes",
     fresh: "New",
+    /** Marks a scene that Generate will redo, whatever image its card shows (`RedoTag` in `ReviewGrid`) */
+    redo: "Will regenerate",
     picked: "Passed {a}/{b}",
     allPicked: "All passed",
     /** Saves every unsaved image judged pass at once (the filter bar of `ReviewGrid`) */
