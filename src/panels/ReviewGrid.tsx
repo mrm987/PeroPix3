@@ -18,6 +18,7 @@ import { LINE_H, isGenerateKey, useUi } from "../store/ui";
 import { usePreviews, withPreviews, isPreviewFile } from "../store/previews";
 import { useReview } from "../store/review";
 import { useSceneFocus } from "../store/sceneFocus";
+import { ask } from "../store/ask";
 import { toast, useToast } from "../store/toast";
 import { allCells, takesOfScene, useWs, type Judge, type Rec, type SceneCard, type Slot } from "../store/workspace";
 import { observeSize, onEveryWindow, queryAnyWindow, useWin } from "../lib/floatWin";
@@ -308,7 +309,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     if (!g) return;
     useWs.getState().setCard(g.id, it.card.id, { cells: it.card.cells.map((x) => (x.id === it.cell.id ? { ...x, ...patch } : x)) });
   };
-  /** 카드 그림 위의 휠 — 그 씬의 그림을 돌아가며 바꾼다 (끝에서 처음으로). 대기 칸은 그림 뒤에 선다 (새 그림이 거기 쌓인다) */
+  /** 카드의 여러 장 표시 위의 휠 — 그 씬의 그림을 돌아가며 바꾼다 (끝에서 처음으로). 대기 칸은 그림 뒤에 선다 (새 그림이 거기 쌓인다) */
   const cycle = (it: Item, d: 1 | -1) => {
     const keys = [...it.files, ...it.waits.map((w) => WAIT + w.id)];
     const v = viewOf(it, shown, judgeOf, runId);
@@ -515,9 +516,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     return onEveryWindow("keydown", onKey);
   }, []);
 
-  /* 휠 — 카드 그림 위면 그 씬의 그림을 바꾸고(그림이 둘 이상일 때만), 라이트박스면 앞뒤 그림. Ctrl+휠은 카드 크기다.
+  /* 휠 — 카드의 **여러 장 표시**(`1/3`) 위면 그 씬의 그림을 바꾸고, 라이트박스면 앞뒤 그림. Ctrl+휠은 카드 크기다.
+     ★★그림 위의 휠은 격자를 굴린다 (사용자 지시 2026-12-16: 굴리려던 휠이 그림을 바꿨다).
      ★창에 매달고 커서 자리로 고른다 (휠 래칭, `lib/wheelAt`). 격자를 굴리던 중이면(150ms 안) 그림을 안 바꾼다 —
-       굴리다가 커서가 그림 위를 지날 때마다 바뀌면 안 된다 */
+       굴리다가 그 표시가 커서 밑을 지날 때 바뀌면 안 된다 */
   useEffect(() => {
     /** Ctrl+휠이 모이는 양 — 트랙패드의 벌리기는 잘게 여러 번 온다. 한 칸 몫이 모이면 열 하나를 바꾼다 */
     let acc = 0;
@@ -542,9 +544,9 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
       }
       if (e.deltaY === 0 || win.performance.now() - lastScroll.current < 150) return;
       const hit = box.ownerDocument.elementFromPoint(e.clientX, e.clientY);
-      const imgEl = hit?.closest<HTMLElement>("[data-review-img]");
-      const it = imgEl && L.items.find((x) => x.cell.id === imgEl.dataset.reviewImg);
-      if (!it || it.files.length + it.waits.length < 2) return;
+      const at = hit?.closest<HTMLElement>("[data-review-takes]");
+      const it = at && L.items.find((x) => x.cell.id === at.dataset.reviewTakes);
+      if (!it) return;
       e.preventDefault();
       L.cycle(it, e.deltaY > 0 ? 1 : -1);
     };
@@ -615,6 +617,41 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     if (err) toast(String(err), "warn");
   };
 
+  /** ★★통과한 이미지만 남기고 지운다 — **보이는 씬 카드**의 씬이 대상이다 (거르고 있으면 그 카드만, 사용자 지시 2026-12-16).
+   *  지우는 창구는 `removeTakes` 하나라 휴지통으로 가고 `Ctrl+Z` 한 번에 전부 돌아온다 */
+  const restOf = (list: Item[]) => list.flatMap((it) => it.files.filter((f) => judgeOf(f) !== "ok"));
+  const shownItems = vsecs.flatMap((s) => s.items);
+  const rest = restOf(shownItems);
+  const dropRest = async () => {
+    if (!g || !rest.length) return;
+    const keepN = shownItems.reduce((n, it) => n + it.files.length, 0) - rest.length;
+    const bare = shownItems.filter((it) => it.files.length && !it.files.some((f) => judgeOf(f) === "ok")).length;
+    const card = fcard && g.cards.find((k) => k.id === fcard);
+    const yes = await ask({
+      title: t("review.dropRestAsk", { n: rest.length }),
+      body: [
+        card ? t("review.dropRestCard", { name: card.name }) : t("review.dropRestGroup", { name: g.name }),
+        keepN ? t("review.dropRestKeep", { n: keepN }) : "",
+        bare ? t("review.dropRestNone", { n: bare }) : "",
+        t("review.dropRestUndo"),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      ok: t("common.delete"),
+      cancel: t("common.cancel"),
+    });
+    if (!yes) return;
+    // ★묻는 동안 통과를 준 것은 남긴다 (바깥 에이전트가 판정할 수 있다)
+    const gone = rest.filter((f) => judgeOf(f) !== "ok");
+    const f = useSceneFocus.getState();
+    const seen = { cell: f.cell, file: f.file };
+    f.setPicked(gone);
+    if (!removeTakes().length) return;
+    // 보던 그림이 남았으면 그대로 본다 (`removeTakes` 는 지운 그림을 보고 있었다고 치고 옆으로 옮긴다)
+    if (seen.file && !gone.includes(seen.file)) f.focus(seen.cell, seen.file);
+    toast(t("review.droppedRest", { n: gone.length }));
+  };
+
   return (
     <div data-review style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
       {/* 필터 줄 — 씬 카드로만 거른다 (판정 필터는 걷었다, 사용자 지시 2026-12-14) */}
@@ -663,6 +700,17 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
               <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
             </>
           )}
+          <button
+            data-review-drop-rest
+            data-tip={t("review.dropRestHint", { n: rest.length })}
+            disabled={!rest.length}
+            onClick={() => void dropRest()}
+            style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, opacity: rest.length ? 1 : 0.35 }}
+          >
+            {Icon.trash}
+            {t("review.dropRest")}
+          </button>
+          <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <span>
             {t("review.unjudged")} <b style={{ color: "var(--ink)" }}>{unCount}</b>
           </span>
@@ -1166,8 +1214,10 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
               )}
             </span>
             {j === "ok" && <PassMark size={22} at={7} />}
+            {/* ★여기 위의 휠만 이미지를 바꾼다. 바깥 여백(7px)까지 받아서 작은 표시를 정확히 안 겨눠도 된다 */}
             {slots > 1 && (
-              <span style={{ position: "absolute", left: 7, bottom: 7, display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)", pointerEvents: "none" }}>
+              <span data-review-takes={c.id} data-tip={t("review.wheelTakes")} style={{ position: "absolute", left: 0, bottom: 0, padding: 7 }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)" }}>
                 <span style={{ display: "grid", color: "var(--ink-soft)" }}>{Icon.stack12}</span>
                 {pos + 1}/{slots}
                 {slots <= 12 && (
@@ -1202,6 +1252,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                     ))}
                   </>
                 )}
+              </span>
               </span>
             )}
             {file && (

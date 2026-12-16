@@ -1472,6 +1472,18 @@ export const ko: Dict = {
     /** 미저장 중 통과한 그림을 한 번에 파일로 저장 (`ReviewGrid` 의 필터 줄) */
     saveOk: "통과 {n}장 저장",
     savedOk: "통과한 그림 {n}장을 저장했습니다",
+    /** 통과한 이미지만 남기고 휴지통으로 (`ReviewGrid` 의 필터 줄) */
+    dropRest: "통과 빼고 지우기",
+    dropRestHint: "통과한 이미지 빼고 모두 지우기 ({n}장)",
+    dropRestAsk: "통과한 이미지 빼고 {n}장을 지울까요?",
+    dropRestGroup: "대상: 「{name}」 씬 그룹 전체",
+    dropRestCard: "대상: 「{name}」 씬 카드",
+    dropRestKeep: "통과한 이미지 {n}장은 남습니다.",
+    dropRestNone: "통과한 이미지가 없는 씬 {n}개는 이미지가 하나도 남지 않습니다.",
+    dropRestUndo: "Ctrl+Z 로 되돌릴 수 있습니다.",
+    droppedRest: "이미지 {n}장을 지웠습니다",
+    /** 여러 장 표시 (`1/3`) 위의 휠 */
+    wheelTakes: "휠: 앞뒤 이미지",
     prompt: "씬 프롬프트",
     less: "접기",
   },

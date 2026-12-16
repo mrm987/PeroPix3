@@ -1426,6 +1426,18 @@ export const en = {
     /** Saves every unsaved image judged pass at once (the filter bar of `ReviewGrid`) */
     saveOk: "Save {n} passed",
     savedOk: "Saved {n} passed images",
+    /** Keeps only the passed images, the rest go to trash (the filter bar of `ReviewGrid`) */
+    dropRest: "Delete all but passed",
+    dropRestHint: "Delete every image except the passed ones ({n})",
+    dropRestAsk: "Delete {n} images and keep the passed ones?",
+    dropRestGroup: "Applies to: the whole scene group \"{name}\"",
+    dropRestCard: "Applies to: scene card \"{name}\"",
+    dropRestKeep: "{n} passed images stay.",
+    dropRestNone: "{n} scenes without a passed image will have no images left.",
+    dropRestUndo: "Ctrl+Z brings them back.",
+    droppedRest: "Deleted {n} images",
+    /** Wheel over the take counter (`1/3`) */
+    wheelTakes: "Wheel: previous / next image",
     prompt: "Scene prompt",
     less: "Less",
   },
