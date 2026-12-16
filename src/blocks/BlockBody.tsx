@@ -5,6 +5,7 @@ import { caretAfterTag, effW, liveTags, serializeBlock, setWeight, tagRuns, take
 import { Chip, ChipGroup } from "./Chip";
 import { pushUndo } from "../lib/undo";
 import { toEdit, toStore } from "../lib/softWrap";
+import { IS_MAC } from "../lib/platform";
 import { t as tr } from "../i18n";
 import { useTagSuggest } from "./TagSuggest";
 import { observeSize, useWin } from "../lib/floatWin";
@@ -409,6 +410,17 @@ export function BlockBody({
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
+  /** ★밖으로 나가는 글(복사 · 잘라내기 · 끌어 놓기)도 **되돌려서** 싣는다 (제보 2026-12-17).
+   *  안 하면 화면용 글자(`lib/softWrap`)가 그대로 나가, 다른 곳에 붙였을 때 `-3::` 이 빼기로 안 읽힌다.
+   *  고른 글이 없으면 손대지 않는다 (있던 클립보드가 비워진다).
+   *  줄바꿈은 브라우저가 하던 대로 윈도우에서만 CRLF 로 싣는다 */
+  const putPicked = (el: HTMLTextAreaElement, to: DataTransfer): boolean => {
+    const picked = el.value.slice(el.selectionStart, el.selectionEnd);
+    if (!picked) return false;
+    to.setData("text/plain", toStore(picked).replace(/\n/g, IS_MAC ? "\n" : "\r\n"));
+    return true;
+  };
+
   /** ★★칩 줄과 글 상자는 **같은 상자**다 (사용자 지적 2026-08-20:
    *  *"블록 텍스트 편집 영역이 실제 보이는 것보다 좁음"*).
    *  글 상자에만 안팎 여백과 테두리가 있었던 탓에, 칩으로 보이던 것보다 **글 쓰는 폭이
@@ -434,6 +446,16 @@ export function BlockBody({
             onChange={ac.onChange}
             // ★붙여넣은 직후에는 자동완성을 안 띄운다 (`useTagSuggest` 의 ★★주)
             onPaste={ac.onPaste}
+            onCopy={(e) => {
+              if (putPicked(e.currentTarget, e.clipboardData)) e.preventDefault();
+            }}
+            onCut={(e) => {
+              if (!putPicked(e.currentTarget, e.clipboardData)) return;
+              e.preventDefault();
+              // 지우기는 브라우저에 시킨다. 그래야 `onChange` 로 와서 커서 · 되돌리기가 타이핑과 같은 처리를 거친다
+              e.currentTarget.ownerDocument.execCommand("delete");
+            }}
+            onDragStart={(e) => void putPicked(e.currentTarget, e.dataTransfer)}
             onBlur={commitText}
             onKeyDown={(e) => {
               // ★자동완성이 떠 있으면 Enter·Esc·방향키는 **그쪽 것**이다
