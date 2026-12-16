@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import deque
+from datetime import datetime
 from typing import Any
 
 #: 재연결·새로고침 복원 상한. v2 와 같은 값.
@@ -55,7 +56,10 @@ class Lane:
     # ── 큐 ──
     def add_job(self, request: Any, count: int) -> str:
         job_id = str(uuid.uuid4())[:8]
-        self.queue.append({"id": job_id, "request": request, "count": count, "lane": self})
+        # ★넣은 시각 — 검수가 「그 씬에 이미 있던 그림」과 「이번에 뽑은 그림」을 이것으로 가른다 (`store/workspace.ts` 의 `landed`).
+        #   그림 기록의 `ts` 와 같은 모양이다 (문자열로 견준다)
+        self.queue.append({"id": job_id, "request": request, "count": count, "lane": self,
+                           "at": datetime.now().isoformat(timespec="seconds")})
         self.total_images += count
         return job_id
 

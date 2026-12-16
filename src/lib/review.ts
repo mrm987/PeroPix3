@@ -3,12 +3,14 @@
  *
  *  ★★**통과는 그림마다, 다시는 씬마다**다 (사용자 결정 2026-12-15, 시안 `docs/review-judge-mockup.html`). 카드에는 한 장만 보이는데 다시가
  *    그림에 붙어 있으면, 다른 그림을 보는 동안 그 씬을 다시 뽑는다는 것을 알 수 없었다. 한 씬에 통과한 그림은 여럿 둘 수 있다 (바리에이션).
- *  ★`new` 는 판정한 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landsInJudged`).
+ *  ★`new` 는 이미 그림이 있던 씬에 새로 들어와 아직 판정하지 않은 그림이다 (`workspace` 의 `landed`).
  *  ★검수에서 생성을 누르면 **다시인 씬과 빈 씬만** 씬당 장수만큼 뽑는다. 있던 그림 · 판정 · 코멘트는 그대로 두고
  *    새 그림은 뒤에 쌓인다 — 다시는 생성해도 풀리지 않는다 (사용자 지시 2026-12-14). */
 import { useFloat } from "./floatWin";
+import { noteAway } from "./reviewAway";
 import { newestFirst, type Rec } from "./takes";
 import { usePreviews, withPreviews } from "../store/previews";
+import { useReview } from "../store/review";
 import { useUi } from "../store/ui";
 import { allCells, allScenes, takesOfScene, useWs, type Judge, type SceneGroup, type Slot } from "../store/workspace";
 
@@ -135,12 +137,23 @@ export function tabTally(tabId: string, all: Rec[]): { ok: number; n: number } {
   return { ok, n };
 }
 
+/** ★★그 씬들에 생성을 넣었다 — 카드가 앞의 것을 잊어 새로 들어올 첫 그림을 보인다. 큐에 넣는 곳(`store/queue` 의 `enqueue`)
+ *  한 곳에서 부른다. 생성 버튼 · 앱 안 조수 · 바깥 조수(MCP)가 모두 그곳을 지난다 (사용자 요청 2026-12-16: 바깥에서 뽑은 그림도
+ *  생성 버튼으로 뽑은 것처럼). 보고 있지 않은 워크스페이스면 적어 두고 열 때 한다 (`lib/reviewAway`) */
+export function queuedInto(ws: string, groupId: string | null, cells: string[]): void {
+  if (!groupId || !cells.length) return;
+  const s = useWs.getState();
+  if (ws !== s.current) return noteAway(ws, { cells });
+  const g = s.spec?.sceneGroups.find((x) => x.id === groupId);
+  if (g?.kind === "sceneGroup") useReview.getState().forget(clearFresh(g, new Set(cells)));
+}
+
 /** ★생성을 넣은 씬들의 「새로」 표시를 뗀다 — 이번에 들어올 그림이 새로운 것이다 (시안의 `generate`). 돌려주는 것은 그 씬들의 id */
-export function clearFresh(group: Group, only: Set<string> | null): string[] {
+function clearFresh(group: Group, only: Set<string>): string[] {
   const s = useWs.getState();
   const all = allTakes();
   const cells = allCells(group);
-  const live = cells.filter((c) => !c.locked && (!only || only.has(c.id)));
+  const live = cells.filter((c) => !c.locked && only.has(c.id));
   const files = live
     .flatMap((c) => takesOfScene(all, group, cells, c).map((r) => r.file))
     .filter((f) => s.judgeOf(f) === "new");

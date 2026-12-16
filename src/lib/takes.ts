@@ -20,6 +20,9 @@ export type Rec = {
   /** ★기록 후에 **덮어쓴 그림**의 판 (파일 수정 시각 ms, 서버 `Store.live_records`). 그림 주소에 붙는다 (`imgUrl.ts` 의 `recVer`).
    *  덮어쓰기는 같은 경로에 쓰고 `ts` 는 그대로라, 이것이 없으면 씬이 캐시의 옛 그림을 보인다. */
   rev?: number;
+  /** 이 그림의 생성을 **큐에 넣은 시각** (`ts` 와 같은 모양). 방금 들어온 그림에만 있다 — 기록 파일에는 안 남는다.
+   *  그 씬에 이미 있던 그림과 이번에 뽑은 그림을 가른다 (`store/workspace` 의 `landed`) */
+  queued_at?: string | null;
   resolved?: unknown;
   /** ★**미저장** — 「자동 저장」을 껐을 때 나온 그림 (v2 `isPreviewOnly`).
    *

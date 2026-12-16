@@ -107,6 +107,7 @@ export const usePreviews = create<S>((set, get) => ({
       preview: { b64: String(m.b64 ?? ""), fmt: String(m.fmt ?? "png") },
       env: (m.env as Record<string, unknown>) ?? null,
       inputs_key: (m.inputs_key as string) ?? null,
+      queued_at: (m.queued_at as string) ?? null,
       save: {
         tab: (m.tab as string) ?? null,
         cell_no: m.cell_no == null ? null : Number(m.cell_no),

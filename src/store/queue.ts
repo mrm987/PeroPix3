@@ -15,6 +15,8 @@ import { useSceneFocus } from "./sceneFocus";
 import { usePreviews } from "./previews";
 import { allCells, flushWorkspaceSave, useWs } from "./workspace";
 import { useUi } from "./ui";
+import { queuedInto, reviewOn } from "../lib/review";
+import { noteAway } from "../lib/reviewAway";
 import { toast } from "./toast";
 import { t } from "../i18n";
 
@@ -348,6 +350,11 @@ export const useQueue = create<S>((set, get) => ({
         body: JSON.stringify({ base: { ...base, stream: useUi.getState().streamPreview, save_format: useUi.getState().saveFormat }, items, count }),
       });
       job = String(r?.job_id ?? "");
+      // ★검수 카드가 이 씬들의 새 그림을 기다린다 (`queuedInto`). 인핸스는 새로 뽑는 것이 아니라 빠진다
+      const fresh = units.filter((it) => !it.enhance_from && !it.enhance_b64);
+      queuedInto(String(base.workspace ?? ""), groupId, [
+        ...new Set(fresh.map((it) => (it.cell_id as string) ?? (base.cell_id as string)).filter(Boolean)),
+      ]);
     } catch (e) {
       // 보내지 못했으면 잡아 둔 자리를 도로 뺀다
       const ids = new Set(add.map((x) => x.id));
@@ -530,14 +537,27 @@ async function legacyAction(action: string, args: Record<string, any>): Promise<
       //   씬 탭이 되면서 그 갈래가 도달 불가가 됐다. 한 바퀴 = 잠기지 않은 씬 전부이고,
       //   씬 하나짜리 탭(새 워크스페이스의 기본)에서는 옛 싱글과 결과가 같다.
       //   ★한 바퀴가 만드는 장 수는 여기가 아니라 화면의 `슬롯당`(`useUi.perSlot`)이 정한다 —
-      //     `generateAll` 이 그 값으로 `rounds` 를 편다. 그래서 아래 `queued` 도 그것을 곱한다.
+      //     `generateAll` 이 그 값으로 `rounds` 를 편다.
       if (tab.kind !== "sceneGroup")
         return { error: `'${tab.name}' 탭은 씬 탭이 아니라 생성에 쓸 수 없습니다.` };
-      for (let i = 0; i < count; i++) await useGen.getState().generateAll();
-      const live = allCells(tab).filter((c) => !c.locked).length;
+      // ★★답하는 장 수는 **정말 넣은 수**다. 씬 수로 세어 답하면, 검수가 켜져 있어 다시인 씬도 빈 씬도 없을 때나 큐가 거절했을 때
+      //   하나도 안 넣고 「4장을 넣음」 이라고 답한다 (2026-12-16 발견)
+      let queued = 0;
+      for (let i = 0; i < count; i++) {
+        const n = await useGen.getState().generateAll();
+        if (!n) break;
+        queued += n;
+      }
+      if (!queued)
+        return {
+          error: useGen.getState().error
+            || (reviewOn()
+              ? "검수 화면에서는 「다시」로 둔 씬과 빈 씬만 생성합니다. 지금 이 씬 그룹에는 그런 씬이 없습니다."
+              : `'${tab.name}' 씬 그룹에 생성할 씬이 없습니다 (씬이 없거나 모두 잠겨 있습니다).`),
+        };
       /* ★돌려주는 열쇠는 `set` 이다 — 그림이 쌓이는 자리는 **세트**다.
          (도구 인자의 `tab` 은 **탭 이름**이라 다른 것이다 — `shared/terms.json`) */
-      return { ok: true, sceneGroup: tab.name, queued: live * count * useUi.getState().perSlot };
+      return { ok: true, sceneGroup: tab.name, queued };
     }
     // ★물음은 **답이 올 때까지** 안 끝난다 — 도구가 기다리고 있다
     if (action === "ask_user") {
@@ -737,7 +757,9 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
     }
     case "sync": {
       applyStatus(m.status, set, get);
-      for (const im of m.images ?? []) render(im, set, get);
+      // ★새로고침한 뒤의 첫 복원은 서버가 든 것을 **통째로** 다시 준다 — 이미 본 다른 워크스페이스의 그림이 섞여 있다
+      const replay = get().lastSeq === 0;
+      for (const im of m.images ?? []) render(im, set, get, replay);
       // ★끊긴 사이 흘러간 CLI 줄 — **순서 그대로** 다시 태운다. 서버가 우리 턴 것만 보낸다
       for (const c of m.cli ?? []) takeCli(c);
       break;
@@ -1087,10 +1109,17 @@ function consumePending(m: Record<string, any>, set: Setter, get: () => S, mine 
   set({ pending: pend.filter((_, i) => i !== at) });
 }
 
-/** 한 장을 화면(워크스페이스 records)에 반영한다. ★같은 seq 는 두 번 반영하지 않는다. */
-function render(m: Record<string, any>, set: Setter, get: () => S) {
+/** 한 장을 화면(워크스페이스 records)에 반영한다. ★같은 seq 는 두 번 반영하지 않는다.
+ *  `replay` 는 새로고침 뒤의 통째 복원이다 — 다른 워크스페이스의 것을 검수에 적지 않는다 (이미 판정한 그림이 다시 「새로」가 된다) */
+function render(m: Record<string, any>, set: Setter, get: () => S, replay = false) {
   const seq = Number(m.seq ?? 0);
   if (seq && get().seen.has(seq)) return;
+  const mark = () => {
+    if (!seq) return;
+    const seen = new Set(get().seen);
+    seen.add(seq);
+    set({ seen, lastSeq: Math.max(get().lastSeq, seq) });
+  };
 
   const ws = useWs.getState();
   // ★★다른 워크스페이스의 결과는 이 화면의 목록에 안 넣는다 (큐는 앱 전체가 공유한다). 다만 **대기 칸은
@@ -1098,6 +1127,9 @@ function render(m: Record<string, any>, set: Setter, get: () => S) {
   //   나와도 영영 남았다 (사용자 실측 2026-09-02). 그 워크스페이스로 가면 그림은 서버 목록에서 온다.
   if (m.workspace && m.workspace !== ws.current) {
     consumePending(m, set, get, false);
+    // ★검수 카드는 그 워크스페이스를 열 때 따라잡는다 (`lib/reviewAway`)
+    if (!replay && m.file && m.queued_at) noteAway(String(m.workspace), { files: [{ file: String(m.file), queued_at: String(m.queued_at) }] });
+    mark();
     return;
   }
 
@@ -1111,14 +1143,10 @@ function render(m: Record<string, any>, set: Setter, get: () => S) {
     scene_group_id: m.scene_group_id ?? null,
     cell_id: m.cell_id ?? null,
     enhance_of: m.enhance_of ?? null,
+    queued_at: m.queued_at ?? null,
     seed: m.seed,
   });
 
   consumePending(m, set, get);
-
-  if (seq) {
-    const seen = new Set(get().seen);
-    seen.add(seq);
-    set({ seen, lastSeq: Math.max(get().lastSeq, seq) });
-  }
+  mark();
 }

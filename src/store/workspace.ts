@@ -3,6 +3,8 @@ import { api, backendUrl, type TrashEntry } from "../lib/backend";
 import { IN_BG } from "../lib/bgRealm";
 import { imgUrl } from "../lib/imgUrl";
 import { useSceneFocus } from "./sceneFocus";
+import { useReview } from "./review";
+import { takeAway } from "../lib/reviewAway";
 import { usePrompt, defaultBase, defaultUc, type Char, type Thumb } from "./prompt";
 import type { CharGroup } from "../lib/charGroups";
 import { t } from "../i18n";
@@ -92,7 +94,7 @@ export type Slot = {
   comment?: string;
 };
 
-/** 그림마다의 검수 판정 — `ok` 통과 · `new` 판정한 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`). 「다시」는 씬의 것이다 (`Slot.redo`) */
+/** 그림마다의 검수 판정 — `ok` 통과 · `new` 이미 그림이 있던 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`). 「다시」는 씬의 것이다 (`Slot.redo`) */
 export type Judge = "ok" | "new";
 
 /** 옛 슬롯을 블록으로 — ★칸 하나는 **블록 하나**다 (`slotBlock`, 2026-08-20).
@@ -529,10 +531,15 @@ function adoptRedo(spec: Spec, records: Rec[]): Spec {
   return next;
 }
 
-/** ★★판정한 씬(통과한 그림이 있거나 「다시」인 씬)에 새 그림이 들어왔나 — 그러면 그 그림은 「새로」(`new`)다 (`lib/review`).
- *  생성 버튼 · 조수 · MCP 어느 길로 뽑았든 그림이 들어오는 자리는 여기(`addRecord`)와 미저장 그림(`previews.add`)뿐이라
- *  두 곳에서 본다. 판정하지 않은 씬은 표시하지 않는다 (처음 뽑은 그림은 어차피 다 미판정이다) */
-function landsInJudged(r: Rec): boolean {
+/** ★★들어온 그림이 「새로」(`new`)인가 (`lib/review`) — 검수 카드가 이 그림을 먼저 보인다.
+ *    · 판정한 씬(통과한 그림이 있거나 「다시」인 씬)에 들어왔거나,
+ *    · 생성을 넣을 때 **이미 그림이 있던 씬**에 들어왔다 (`queued_at`). 판정하지 않은 씬도 같다 — 안 그러면 카드가 가장 오래된
+ *      그림에 머문다 (사용자 요청 2026-12-16: 바깥 조수로 뽑았더니 *"왜 생성한 이미지로 자동으로 안바뀌어있지"*).
+ *  빈 씬에 처음 뽑은 그림들은 표시하지 않는다 (어차피 다 미판정이고 첫 장부터 보인다).
+ *  ★앞 생성에서 남은 「새로」는 여기서 뗀다 — 생성을 넣을 때도 떼지만(`lib/review` 의 `queuedInto`), 그때 이 워크스페이스를 안 보고 있었을 수 있다.
+ *  ★생성 버튼 · 조수 · MCP 어느 길로 뽑았든 그림이 들어오는 자리는 `addRecord` 와 미저장 그림(`previews.add`), 그리고 안 보는 사이
+ *    들어온 것을 따라잡는 `catchUp` 뿐이라 세 곳에서 본다. 인핸스한 그림은 새로 뽑은 것이 아니라서 판정한 씬에서만 표시한다 */
+function landed(r: Rec): boolean {
   const s = useWs.getState();
   const g = s.spec?.sceneGroups.find((x) => x.id === r.scene_group_id);
   if (g?.kind !== "sceneGroup") return false;
@@ -540,7 +547,26 @@ function landsInJudged(r: Rec): boolean {
   const cell = cells.find((c) => c.id === r.cell_id);
   if (!cell) return false;
   const all = withPreviews(s.records, s.current, usePreviews.getState().items);
-  return cell.redo || takesOfScene(all, g, cells, cell).some((x) => x.file !== r.file && s.judgeOf(x.file) === "ok");
+  const others = takesOfScene(all, g, cells, cell).filter((x) => x.file !== r.file);
+  const before = (x: Rec) => !r.enhance_of && !!r.queued_at && x.ts <= r.queued_at;
+  if (!cell.redo && !others.some((x) => before(x) || s.judgeOf(x.file) === "ok")) return false;
+  const stale = others.filter((x) => before(x) && s.judgeOf(x.file) === "new").map((x) => x.file);
+  if (stale.length) s.clearNew(stale);
+  return true;
+}
+
+/** 안 보는 사이 이 워크스페이스에 들어온 그림을 검수가 따라잡는다 (`lib/reviewAway`) */
+function catchUp(name: string): void {
+  const away = takeAway(name);
+  if (!away) return;
+  useReview.getState().forget(away.cells);
+  for (const f of away.files) {
+    const s = useWs.getState();
+    const r = s.records.find((x) => x.file === f.file);
+    if (!r || !s.spec || s.judgeOf(f.file) || !landed({ ...r, queued_at: f.queued_at })) continue;
+    useWs.setState({ spec: withJudge(useWs.getState().spec!, { [f.file]: "new" }) });
+    scheduleSave();
+  }
 }
 
 /** 탭이 다른 워크스페이스로 **옮겨지는 중**인 워크스페이스 이름 — 그동안 그 spec 의 자동 저장을 멈춘다
@@ -1319,6 +1345,7 @@ export const useWs = create<S>((set, get) => ({
       // ★프롬프트는 **탭이** 들고 있다 — 활성 탭의 것을 편집기로 밀어 넣는다
       const tab = spec.sceneGroups.find((t) => t.id === spec.activeSceneGroup) ?? spec.sceneGroups[0];
       usePrompt.getState().load(promptOf(spec, tab));
+      if (!IN_BG) catchUp(name);
     } finally {
       leave();
     }
@@ -1474,9 +1501,8 @@ export const useWs = create<S>((set, get) => ({
     const at = cur.findIndex((x) => x.file === r.file);
     if (at < 0) {
       set({ records: [...cur, r] });
-      const spec = get().spec;
-      if (spec && landsInJudged(r)) {
-        set({ spec: withJudge(spec, { [r.file]: "new" }) });
+      if (get().spec && landed(r)) {
+        set({ spec: withJudge(get().spec!, { [r.file]: "new" }) });
         queueSave(get);
       }
       return;
@@ -1492,11 +1518,11 @@ export const useWs = create<S>((set, get) => ({
          · 옛 그림의 「지움」·「별표」 표식이 **새 그림에 그대로 붙는다.**
        그 자리에 있는 것은 새 그림이므로 레코드를 갈아 끼우고 별표를 뗀다. */
     set({ records: cur.map((x, i) => (i === at ? r : x)) });
-    const spec = get().spec;
-    if (!spec) return;
-    const starred = spec.selection.starred ?? [];
+    if (!get().spec) return;
     // ★검수 판정도 옛 그림의 것이다 — 떼고, 새 그림으로서 다시 본다
-    const fresh = landsInJudged(r) ? "new" : null;
+    const fresh = landed(r) ? "new" : null;
+    const spec = get().spec!;
+    const starred = spec.selection.starred ?? [];
     if (!starred.includes(r.file) && (spec.selection.judge?.[r.file] ?? null) === fresh) return;
     set({ spec: withJudge({ ...spec, selection: { ...spec.selection, starred: starred.filter((f) => f !== r.file) } }, { [r.file]: fresh }) });
     queueSave(get);
@@ -2548,5 +2574,5 @@ export const scheduleSave = () => queueSave(useWs.getState as () => S);
  *  (`server._place_error`), 방금 만든 탭·씬 그룹·씬이 아직 안 써졌으면 「그런 자리가 없다」로 거절된다 */
 export const flushWorkspaceSave = () => flushSave(useWs.getState as () => S);
 
-/* ★미저장 그림이 들어올 때도 「새로」를 본다 (`landsInJudged`). previews 가 이 파일을 부르면 순환이라 여기서 건다 */
-onPreviewArrival((take) => take.ws === useWs.getState().current && landsInJudged(take));
+/* ★미저장 그림이 들어올 때도 「새로」를 본다 (`landed`). previews 가 이 파일을 부르면 순환이라 여기서 건다 */
+onPreviewArrival((take) => take.ws === useWs.getState().current && landed(take));

@@ -2687,10 +2687,10 @@ async def _process_job(job: dict) -> None:
             #   씬 칸에 깨진 칸이 생긴다 (감사 2026-08-16). 되돌려 볼 버퍼에도 안 쌓는다
             #   (몇 MB 짜리 base64 라 500장 버퍼를 금세 채운다).
             if not r.get("file"):
-                await Q.broadcast({"type": "image_preview", "job_id": job_id, "account": acc, **r,
+                await Q.broadcast({"type": "image_preview", "job_id": job_id, "account": acc, "queued_at": job["at"], **r,
                                    "progress": Q.progress()})
                 continue
-            msg = {"type": "image", "job_id": job_id, "account": acc, **r}
+            msg = {"type": "image", "job_id": job_id, "account": acc, "queued_at": job["at"], **r}
             # ★★**썸네일을 미리 구워 둔다** (사용자 지적 2026-08-26: *"생성 완료 알림이 오고
             #   1초 정도 지나야 이미지가 뜸"*). 화면이 쓰는 것은 원본이 아니라 파생 썸네일인데
             #   (`/api/thumb`), 그것이 **첫 요청 때** 구워졌다 — 열고·디코드하고·LANCZOS 로

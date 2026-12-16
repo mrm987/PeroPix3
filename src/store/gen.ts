@@ -18,8 +18,7 @@ import { randomSeed, rounds, type SeedMode } from "../lib/seedRounds";
 //   요청을 만들 때 한 번만 풀면 한 배치가 통째로 같은 태그로 나온다. 기능이 조용히 사라진다.
 import { resolveShot } from "../lib/wildcards";
 import { wildcardPools } from "./wildcards";
-import { clearFresh, reviewOn, reviewPlan } from "../lib/review";
-import { useReview } from "./review";
+import { reviewOn, reviewPlan } from "../lib/review";
 export { randomSeed, rounds, SEED_MODES, type SeedMode } from "../lib/seedRounds";
 
 export type GenParams = {
@@ -222,7 +221,8 @@ type S = {
   error: string;
   base: string;
   init: () => Promise<void>;
-  generateAll: () => Promise<void>;
+  /** 큐에 넣은 장 수를 준다 — 안 넣었으면 0 (까닭은 토스트나 `error` 에 남는다). 조수가 이 수로 답한다 */
+  generateAll: () => Promise<number>;
 };
 
 export const useGen = create<S>((set, get) => ({
@@ -244,19 +244,20 @@ export const useGen = create<S>((set, get) => ({
   async generateAll() {
     const ws = useWs.getState();
     const tab = ws.activeSceneGroup();
-    if (!tab || tab.kind !== "sceneGroup") return;
+    if (!tab || tab.kind !== "sceneGroup") return 0;
     // ★큐로 보낸다 — 한 장씩 await 하면 중간에 앱을 닫거나 새로고침하면 나머지가 사라진다.
     //   큐는 백엔드가 들고 있어 재연결로 복원된다 (store/queue.ts).
     // ★★**큐가 거절하면 생성 푸터에 남긴다** (사용자 제보 2026-09-30: *"2장 생성했는데 다 씬에 뜨지 않음"*).
     //   받아 주는 자리가 없어서 대기 칸만 잠깐 섰다 사라지고 아무 말이 없었다 (`useGen.error` → `GenerateFooter`).
     set({ error: "" });
     /* ★★검수에서는 **다시인 씬과 빈 씬만** 뽑는다 (사용자 결정 2026-12-14, `lib/review`).
-       뽑기 전에 그 씬들의 「새로」 표시를 뗀다 — 이번에 들어올 그림이 새로운 것이다 */
+       그 씬들의 「새로」 표시는 큐에 넣는 곳이 뗀다 (`lib/review` 의 `queuedInto`) */
     const only = reviewOn() ? reviewPlan(tab).cells : undefined;
     if (only && !only.size) {
       toast(t("gen.reviewNothing"), "warn");
-      return;
+      return 0;
     }
+    let queued = 0;
     try {
       const r = await queueGroup({
         only,
@@ -277,16 +278,15 @@ export const useGen = create<S>((set, get) => ({
                예전에는 기본으로 씬 하나가 박혀 있어 이 경우가 드물었지만, 이제는 **처음 화면**
                이라 아무 말도 없으면 생성 단추가 죽은 것으로 읽힌다. */
         toast(t(r.empty === "locked" ? "gen.allLocked" : "gen.noScenes"), "warn");
-        return;
+        return 0;
       }
-      /* ★넣은 씬들의 「새로」 표시를 떼고, 검수 카드가 새로 들어올 첫 그림을 보이게 한다 */
-      const cleared = clearFresh(tab, only ?? null);
-      useReview.getState().forget(cleared);
+      queued = r.queued;
     } catch (e) {
       set({ error: String(e) });
-      return;
+      return 0;
     }
     if (get().params.seed_mode !== "fixed") get().set("seed", randomSeed());
+    return queued;
   },
 }));
 
