@@ -59,6 +59,8 @@ ENV_NAME = "records-env.jsonl"
 #:  ★`precise_references` 는 화면이 보낸 Precise Reference 그대로다 (그림 원본 · 갈래 · 세기 · fidelity).
 #:    「설정 불러오기」가 되살린다. 그림은 `records.db` 가 내용 해시로 한 벌만 둔다 (`recordsdb.BIG`)
 HEAVY_KEYS = ("resolved", "env", "precise_references")
+#: `records.db` 에서 **탭에 걸어 둔 이미지 입력**의 열쇠 머리 (`Store.keep_input`). 뒤에 그림의 id 가 붙는다
+INPUT_KEY = "input:"
 #: ★★**별표의 이력** (사용자 결정 2026-08-28). 별표는 `workspace.json` 한 곳에만 적혀서, 그 파일이
 #:  덮어써지면(실사고 2026-08-28: 다른 워크스페이스의 spec 이 이 이름으로 저장됐다) 되살릴 재료가
 #:  없었다. 저장할 때 별표 목록이 **바뀌었을 때만** 한 줄 덧붙인다 — 되돌릴 때는 마지막 줄을 본다.
@@ -203,6 +205,8 @@ class Store:
         #: **이 실행에서 사본으로 되살린 것** → 그 사본의 `updatedAt`. 부팅 이전 작업이 먼저 되살릴 수도 있어
         #  화면이 그 워크스페이스를 열 때까지 들고 있다가 한 번 건넨다 (`take_recovered`).
         self._recovered: dict[str, str] = {}
+        #: 이 실행에서 들어온 이미지 입력의 id — 켤 때의 정리(`sweep_inputs`)가 건너뛴다 (그 함수의 ★주)
+        self._new_inputs: set[str] = set()
         #: ★★그림이 옮겨졌을 때 **워크스페이스 밖**에서 경로를 든 곳을 고치는 자리 (2026-10-01).
         #:  `fn("<ws>/<옛 상대경로>") → "<ws>/<새 상대경로>" | None`. 서버가 단다 (보관함 출처 · 파일 관리 휴지통).
         #:  이 모듈은 그 저장소들을 모른다 — 밖의 뿌리를 아는 것은 서버다.
@@ -1221,6 +1225,62 @@ class Store:
             dead.add(str(k))
         return recordsdb.forget(d, dead)
 
+    # ── 탭에 걸어 둔 이미지 입력 (사용자 결정 2026-12-16) ─────────
+    #  ★★탭(`spec.tabs[].inputs`)은 이미지 입력 한 벌을 들되 그림 자리(베이스 · 마스크 · 바이브와 그 인코딩 · 레퍼런스)에
+    #    `@<id>` 만 적고, 그림은 여기 있다 (`src/store/tabInputs.ts`). 그림은 수 MB 라 `workspace.json` 에 담으면
+    #    자동 저장마다 다시 쓴다. `records.db` 는 큰 문자열을 내용 해시로 한 벌만 두므로 (`recordsdb.BIG`), 탭 열여섯에
+    #    같은 그림을 걸어도 · 그 그림으로 뽑은 기록이 있어도 바이트는 하나다.
+    @staticmethod
+    def _input_ids(spec: dict) -> set[str]:
+        """그 spec 의 탭들이 가리키는 이미지 입력. ★그림 칸의 이름을 여기 적지 않는다 — 칸이 늘 때 빠뜨리면 그 그림이 지워진다."""
+        out: set[str] = set()
+
+        def walk(v):
+            if isinstance(v, str) and v.startswith("@"):
+                out.add(v[1:])
+            elif isinstance(v, (dict, list)):
+                for x in v.values() if isinstance(v, dict) else v:
+                    walk(x)
+
+        for t in spec.get("tabs") or []:
+            walk(t.get("inputs"))
+        return out
+
+    def keep_input(self, ws: str, rid: str, image: str) -> None:
+        """이미지 입력(base64) 하나를 둔다. ★탭에 적히기 **전에** 올 수 있다 (화면이 둘을 나란히 보낸다)."""
+        with self.locked(ws):
+            d = self.dir_of(ws)
+            if not d.is_dir():
+                raise ValueError("워크스페이스를 찾지 못했습니다")
+            self._new_inputs.add(rid)
+            with recordsdb.connect(d) as con:
+                recordsdb.put(con, INPUT_KEY + rid, {"image": image})
+
+    def input_image(self, ws: str, rid: str) -> str:
+        """그 이미지 입력 (base64). 없으면 빈 문자열."""
+        return str(recordsdb.get(self.dir_of(ws), INPUT_KEY + rid).get("image") or "")
+
+    def sweep_inputs(self, ws: str) -> int:
+        """어느 탭도 안 가리키는 이미지 입력을 뺀다. 휴지통처럼 **앱을 켤 때** 한 번 돈다. 뺀 수를 돌려준다.
+
+        ★빼는 순간에 지우지 않는다 — 「설정 불러오기」를 되돌리면(Ctrl+Z) 뺐던 그림이 같은 id 로 돌아온다.
+        ★사본(`SPEC_BAK`)이 가리키는 것도 남긴다 — 파일이 깨지면 그 사본으로 돌아간다 (`_recover`).
+        ★이 실행에서 들어온 것은 건너뛴다 — 정리는 화면이 뜬 뒤에 도는데, 그림은 탭에 적히기 전에 올 수 있다."""
+        with self.locked(ws):
+            d = self.dir_of(ws)
+            have = {k for k in recordsdb.keys(d) if k.startswith(INPUT_KEY)}
+            if not have:
+                return 0
+            spec = self.load(ws)
+            if spec is None:
+                return 0
+            used = self._input_ids(spec) | self._new_inputs
+            try:
+                used |= self._input_ids(_read_spec(d / SPEC_BAK))
+            except (OSError, ValueError):
+                pass
+            return recordsdb.forget(d, have - {INPUT_KEY + i for i in used})
+
     # ── 옛 배치(`output/멀티/…`)를 새 배치로 (사용자 결정 2026-10-01) ─────────
     def layout_todo(self, ws: str) -> bool:
         """옮길 옛 배치가 남았나. ★싸다 — 폴더 두셋을 본다 (부팅이 문을 닫을지 정하는 자리라 먼저 센다).
@@ -1907,6 +1967,9 @@ class Store:
                 fdst.writelines(gone)
             self._replace(tmp, p)
             recordsdb.forget(sd, keys)
+
+        # ★탭에 걸어 둔 이미지 입력도 함께 간다. 주는 쪽에 남은 사본은 다음에 켤 때 빠진다 (`sweep_inputs`)
+        recordsdb.copy(sd, dd, [INPUT_KEY + i for i in self._input_ids({"tabs": [tab]})])
 
         # ⑤ 두 spec — 받는 쪽에 붙이고, 주는 쪽에서 뺀다 (활성 탭·그룹은 `removeTab` 과 같은 규칙)
         self._hand_selection(src, dst, moves)   # ★별표·숨김도 함께 건너간다 (그 함수의 ★주)

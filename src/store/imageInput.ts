@@ -7,6 +7,8 @@ import { t } from "../i18n";
 import { modelCaps, useGen } from "./gen";
 import { api } from "../lib/backend";
 import { refCaps, sentModel, type ModelCaps } from "../lib/naiModels";
+import { inputBytes, inputSrc } from "./tabInputs";
+import { useWs } from "./workspace";
 
 /** 이미지 입력 — Vibe Transfer · Precise Reference · 베이스 이미지(i2i·인페인트).
  *
@@ -14,8 +16,8 @@ import { refCaps, sentModel, type ModelCaps } from "../lib/naiModels";
  *    백엔드는 이미 v2 와 필드 단위로 일치한다(`test_payload_vs_v2.py` 14케이스). 여기서 할 일은
  *    **그 백엔드가 받는 모양 그대로** 만들어 주는 것뿐이다 (`backend/nai.py` 의 `GenRequest`).
  *
- *  ★그림(base64)은 **저장하지 않는다.** v2도 그랬다 (`saveAppSettings` 가 image 를 뺀다) —
- *    바이브 한 장이 수 MB라 localStorage 가 터진다. 앱을 다시 켜면 목록은 비어 있다.
+ *  ★★**탭에 남는다** (사용자 결정 2026-12-16, `store/tabInputs`). 탭에서 다시 읽은 그림은 바이트가 아니라 `@<id>` 다 —
+ *    그림 칸(`image`·`encoded`·`baseImage`·`baseMask`)을 바이트로 다루기 전에 그 파일의 `inputSrc`·`inputBytes` 를 거친다.
  */
 
 export type Vibe = {
@@ -161,6 +163,14 @@ export type ImageSnap = Pick<
   | "baseNoise" | "baseMask" | "baseSize" | "focused" | "tileRect"
 >;
 
+/** 아무것도 안 걸린 한 벌 */
+export const EMPTY_SNAP: ImageSnap = {
+  vibeOn: false, vibes: [], normalizeVibe: true, refOn: false, refs: [],
+  baseImage: "", baseName: "", baseMode: "img2img", baseStrength: 0.7, baseInpaintStrength: 1,
+  baseNoise: 0, baseMask: "", baseSize: null, focused: false, tileRect: null,
+};
+export const SNAP_KEYS = Object.keys(EMPTY_SNAP) as (keyof ImageSnap)[];
+
 /** v2 제한 그대로 (index.html:18376) */
 export const MAX_VIBES = 16;
 
@@ -199,22 +209,22 @@ export function makeImageInput(
   let measuring: Promise<void> | null = null;
   /** 캐시 조회 회차. 늦게 온 답이 새 목록을 덮지 않게 한다 */
   let syncSeq = 0;
-  return create<S>((set, get) => ({
-  vibeOn: false,
-  vibes: [],
-  normalizeVibe: true,
-  refOn: false,
-  refs: [],
-  baseImage: "",
-  baseName: "",
-  baseMode: "img2img",
-  baseStrength: 0.7,
-  baseInpaintStrength: 1,
-  baseNoise: 0,
-  baseMask: "",
-  baseSize: null,
-  focused: false,
-  tileRect: null,
+  return create<S>((set, get) => {
+  /** ★크기는 **여기서 한 번만** 잰다. 사각형·최종 해상도·자동 켜기가 전부 이 값을 본다.
+   *  부르는 쪽마다 따로 재게 하면 어느 값이 진짜인지 갈린다. */
+  const measure = (image: string) => {
+    measuring = new Promise<void>((done) => {
+      const im = new Image();
+      im.onload = () => {
+        if (get().baseImage === image) set({ baseSize: { w: im.naturalWidth, h: im.naturalHeight } });
+        done();
+      };
+      im.onerror = () => done();
+      im.src = inputSrc(image);
+    });
+  };
+  return {
+  ...EMPTY_SNAP,
   editing: false,
 
   // ★바이브와 레퍼런스는 **동시에 못 쓴다** (NAI 제약, v2 index.html:18366). 켜면 다른 쪽을 끈다
@@ -259,6 +269,8 @@ export function makeImageInput(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model,
+            // ★탭에서 다시 읽은 그림은 `@<id>` 다. 서버가 이 워크스페이스에서 찾는다
+            workspace: useWs.getState().current,
             items: items.map((v) => ({
               image: v.image,
               info_extracted: v.info_extracted,
@@ -323,42 +335,23 @@ export function makeImageInput(
   setBase: (image, name) => {
     set({ baseImage: image, baseName: name, baseMask: "",
           baseSize: null, tileRect: null, focused: false, editing: false });
-    // ★크기는 **여기서 한 번만** 잰다. 사각형·최종 해상도·자동 켜기가 전부 이 값을 본다.
-    //   부르는 쪽마다 따로 재게 하면 어느 값이 진짜인지 갈린다.
-    measuring = new Promise<void>((done) => {
-      const im = new Image();
-      im.onload = () => {
-        if (get().baseImage === image) set({ baseSize: { w: im.naturalWidth, h: im.naturalHeight } });
-        done();
-      };
-      im.onerror = () => done();
-      im.src = "data:image/png;base64," + image;
-    });
+    measure(image);
   },
   clearBase: () =>
     set({ baseImage: "", baseName: "", baseMask: "", baseMode: "img2img",
           baseSize: null, tileRect: null, focused: false, editing: false }),
-  resetAll: () =>
-    set({ baseImage: "", baseName: "", baseMask: "", baseMode: "img2img",
-          baseStrength: 0.7, baseInpaintStrength: 1, baseNoise: 0,
-          baseSize: null, tileRect: null, focused: false, editing: false,
-          vibeOn: false, vibes: [], normalizeVibe: true, refOn: false, refs: [] }),
+  resetAll: () => set({ ...EMPTY_SNAP, editing: false }),
 
   snapshot() {
     const s = get();
-    return {
-      vibeOn: s.vibeOn, vibes: s.vibes, normalizeVibe: s.normalizeVibe,
-      refOn: s.refOn, refs: s.refs,
-      baseImage: s.baseImage, baseName: s.baseName, baseMode: s.baseMode,
-      baseStrength: s.baseStrength, baseInpaintStrength: s.baseInpaintStrength,
-      baseNoise: s.baseNoise, baseMask: s.baseMask, baseSize: s.baseSize,
-      focused: s.focused, tileRect: s.tileRect,
-    };
+    return Object.fromEntries(SNAP_KEYS.map((k) => [k, s[k]])) as ImageSnap;
   },
   load(snap) {
     if (!snap) return get().resetAll();
     // ★`editing` 은 담지 않은 값이라 여기서 끈다 — 칠하던 중에 탭을 옮겼어도 새 탭은 평소 화면이다
     set({ ...snap, editing: false });
+    // ★크기를 재기 전에 탭을 옮겼던 것이다 — 비어 있으면 Focused 를 켤 수 없다
+    if (snap.baseImage && !snap.baseSize) measure(snap.baseImage);
     if (snap.vibes.length) void get().syncVibeCache();
   },
   setTileRect: (r) => set({ tileRect: r }),
@@ -381,7 +374,21 @@ export function makeImageInput(
   },
 
   startEdit: () => {
-    if (!get().baseImage) return;
+    const { baseImage, baseMask } = get();
+    if (!baseImage) return;
+    // ★칠하기는 픽셀을 다룬다. 탭에서 다시 읽은 그림이면 바이트를 받아 온 뒤에 연다
+    if (baseImage.startsWith("@") || baseMask.startsWith("@")) {
+      void Promise.all([inputBytes(baseImage), inputBytes(baseMask)]).then(
+        ([image, mask]) => {
+          const s = get();
+          if (s.baseImage !== baseImage || s.baseMask !== baseMask) return;
+          set({ baseImage: image, baseMask: mask });
+          s.startEdit();
+        },
+        (e) => toast(String(e), "warn"),
+      );
+      return;
+    }
     // ★★프롬프트는 **손대지 않는다** (사용자 지시 2026-08-19). 예전에는 들어올 때
     //   씬 프롬프트를 치워 두고 인페인트 사본을 얹었는데, 인페인트가 i2i 와 같은
     //   베이스 옵션이 된 지금 그 사본은 "어느 쪽이 진짜인가"만 만든다.
@@ -468,7 +475,8 @@ export function makeImageInput(
       inpaint_rect: focusing ? s.tileRect : null,
     };
   },
-  }));
+  };
+  });
 }
 
 /** 생성 모드의 이미지 입력. 생성 옵션의 모델을 따른다 */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../components/Icon";
 import { Help } from "../components/Tip";
@@ -15,6 +15,7 @@ import {
 } from "../store/imageInput";
 import { canFocus } from "../lib/focused";
 import { fitSizeToBase, modelCaps, useGen } from "../store/gen";
+import { inputSrc } from "../store/tabInputs";
 import { flashStyle, useFlashAt } from "../store/ui";
 import { toast } from "../store/toast";
 import { NAI_VIBE_EXT, isNaiVibeFile, parseNaiVibeFile } from "../lib/naiVibeFile";
@@ -63,7 +64,7 @@ export function ImageInputPanel({
    *    동안에는 물어볼 것이 바뀔 수도 없다 (패널은 접히면 언마운트된다).
    *  ★딸림값은 **바뀌면 다시 물어야 하는 것**만 적는다. `s.vibes` 자체를 넣으면 답을 받아
    *    `encoded` 를 채우는 순간 배열이 새로 만들어져 무한히 돌게 된다. */
-  const vibeKey = s.vibes.map((v) => `${v.image.length}:${v.info_extracted}`).join("|");
+  const vibeKey = s.vibes.map((v) => `${v.image.slice(0, 40)}:${v.image.length}:${v.info_extracted}`).join("|");
   useEffect(() => {
     void store.getState().syncVibeCache();
   }, [vibeKey, model, store]);
@@ -172,7 +173,7 @@ export function ImageInputPanel({
         {s.vibes.map((v, i) => (
           <Card
             key={i}
-            src={`data:image/png;base64,${v.image}`}
+            src={inputSrc(v.image)}
             name={v.name}
             badge={v.encoded ? t("imgIn.cached") : ""}
             on={v.on !== false}
@@ -245,7 +246,7 @@ export function ImageInputPanel({
           return (
           <Card
             key={i}
-            src={`data:image/png;base64,${r.image}`}
+            src={inputSrc(r.image)}
             name={r.name}
             on={r.on !== false}
             onToggle={() => s.patchRef(i, { on: r.on === false })}
@@ -332,7 +333,7 @@ export function ImageInputPanel({
       <Section label={t("imgIn.base")} data-sec="base" flashKey="base">
         {s.baseImage ? (
           <Card
-            src={`data:image/png;base64,${s.baseImage}`}
+            src={inputSrc(s.baseImage)}
             name={s.baseName}
             mask={s.baseMode === "inpaint" ? s.baseMask : ""}
             onRemove={s.clearBase}
@@ -563,7 +564,9 @@ function MaskOverlay({ mask }: { mask: string }) {
       }
       cx.putImageData(d, 0, 0);
     };
-    im.src = "data:image/png;base64," + mask;
+    // ★픽셀을 읽으므로 다른 오리진(백엔드)의 그림은 이것이 있어야 한다
+    im.crossOrigin = "anonymous";
+    im.src = inputSrc(mask);
   }, [mask]);
   return (
     <canvas
@@ -954,8 +957,9 @@ function Pick({
  *  ★★**세는 것은 「실제로 실리는 것」뿐이다** (사용자 지시 2026-09-21: *"켜둔것만 기준으로 표시.
  *    꺼둔건 포함 안함. 실제 생성에 들어가는 것만 체크"* · *"v5로 바꾸면 현재 상태에 맞게 표시.
  *    담아뒀어도 지금 안보이면 없는걸로 취급"*). 꺼 둔 한 장 · 꺼 둔 묶음 · 그 모델에 없는 절은
- *    전부 빠진다. 판정은 앱에 하나다 — `useImageInput.riding()`. */
-export function ImageInputBadge() {
+ *    전부 빠진다. 판정은 앱에 하나다 — `useImageInput.riding()`.
+ *  ★`compact` = 접힌 레일. 폭이 좁아 아이콘과 수를 위아래로 쌓는다. */
+export function ImageInputBadge({ compact = false }: { compact?: boolean }) {
   const t = useI18n((s) => s.t);
   const s = useImageInput();
   // ★모델을 바꾸면 딸려 바뀐다 — V5 로 가면 바이브가 통째로 빠진다
@@ -970,10 +974,11 @@ export function ImageInputBadge() {
       style={{
         flexShrink: 0,
         display: "inline-flex",
+        flexDirection: compact ? "column" : "row",
         alignItems: "center",
-        gap: 3,
-        padding: "1px 6px 1px 4px",
-        borderRadius: 999,
+        gap: compact ? 1 : 3,
+        padding: compact ? "3px 0" : "1px 6px 1px 4px",
+        borderRadius: compact ? "var(--r-2)" : 999,
         background: "var(--accent)",
         color: "var(--accent-on)",
         fontSize: "var(--text-3xs)",
@@ -985,6 +990,87 @@ export function ImageInputBadge() {
       {Icon.picture12}
       {n}
     </span>
+  );
+}
+
+/** 베이스 이미지가 걸려 있으면 **생성 버튼을 주황 테두리로 감싸고** 그 위에 무엇이 걸렸는지 적는다.
+ *  ★계기 (사용자 지적 2026-12-16): *"베이스 이미지 걸려있다는 표시 좀 더 강하게 해줘. 저거 모르고 생성하면 그냥 날리는거라."*
+ *    베이스 이미지는 켜고 끄는 스위치가 없어 걸려 있으면 언제나 나가고, 탭에 남아 앱을 다시 켜도 그대로다.
+ *  ★바이브·레퍼런스는 이렇게 안 한다 — 계속 걸어 두고 쓰는 것이라 늘 켜진 경고가 된다 (`ImageInputBadge` 가 센다).
+ *  ★테두리와 안쪽 여백만큼 바깥으로 물린다 (`margin`) — 걸고 빼도 생성 버튼이 안 움직인다. */
+export function BaseFrame({ compact = false, children }: { compact?: boolean; children: ReactNode }) {
+  const t = useI18n((s) => s.t);
+  const image = useImageInput((s) => s.baseImage);
+  const name = useImageInput((s) => s.baseName);
+  const mode = useImageInput((s) => s.baseMode);
+  const clearBase = useImageInput((s) => s.clearBase);
+  // ★그림이 수 MB 짜리 글일 수 있다 — 푸터는 진행할 때마다 다시 그려지므로 주소를 새로 짓지 않는다
+  const src = useMemo(() => (image ? inputSrc(image) : ""), [image]);
+  const title = t("imgIn.sumBase", { mode: t(mode === "inpaint" ? "imgIn.inpaint" : "imgIn.i2i") });
+  const pad = compact ? 2 : 3;
+  // ★감싸는 상자는 **늘 그린다** — 걸고 뺄 때 상자가 생겼다 없어지면 안의 버튼과 플러그인 자리가 새로 마운트된다
+  return (
+    <div
+      data-base-frame={image ? mode : undefined}
+      style={
+        image
+          ? {
+              border: "1px solid var(--warn)",
+              borderRadius: "var(--r-3)",
+              background: "color-mix(in srgb, var(--warn) 18%, transparent)",
+              padding: pad,
+              margin: `0 ${-pad - 1}px ${-pad - 1}px`,
+            }
+          : undefined
+      }
+    >
+      {image && (
+        <div
+          data-tip={compact ? [title, name].filter(Boolean).join("\n") : undefined}
+          style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)", minWidth: 0, marginBottom: pad }}
+        >
+          <img
+            src={src}
+            alt=""
+            style={{
+              width: compact ? "100%" : 34,
+              aspectRatio: "1",
+              objectFit: "cover",
+              borderRadius: "var(--r-1)",
+              flexShrink: 0,
+            }}
+          />
+          {!compact && (
+            <>
+              <div style={{ flex: 1, minWidth: 0, lineHeight: 1.4 }}>
+                <div style={{ color: "var(--warn)", fontSize: "var(--text-xs)", fontWeight: "var(--w-semi)" }}>{title}</div>
+                <div
+                  data-tip={name}
+                  style={{
+                    fontSize: "var(--text-3xs)",
+                    color: "var(--ink-soft)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {name}
+                </div>
+              </div>
+              <button
+                data-base-frame-clear
+                onClick={clearBase}
+                data-tip={t("imgIn.baseClear")}
+                style={{ flexShrink: 0, display: "grid", padding: "var(--sp-2)", color: "var(--warn)" }}
+              >
+                {Icon.close12}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {children}
+    </div>
   );
 }
 

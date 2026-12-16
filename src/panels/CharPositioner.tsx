@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useGen, modelCaps } from "../store/gen";
 import { usePrompt } from "../store/prompt";
 import { useImageInput } from "../store/imageInput";
+import { inputSrc } from "../store/tabInputs";
 import { useUi } from "../store/ui";
 import { useI18n } from "../i18n";
 import { Icon } from "../components/Icon";
@@ -193,7 +194,7 @@ export function CharPositioner() {
   if (!live.length) return null;
 
   return (
-    <Board w={params.width} h={params.height} bg={baseImage ? `data:image/png;base64,${baseImage}` : null}>
+    <Board w={params.width} h={params.height} bg={baseImage ? inputSrc(baseImage) : null}>
       {freeform ? (
         <FreeSurface chars={live} picked={picked} setPicked={setPicked} place={place} />
       ) : (

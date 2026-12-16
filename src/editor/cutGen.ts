@@ -37,8 +37,8 @@ import { pageView, useEditor, type Doc } from "./store";
 export const cutParams = (doc: Doc, gen: GenParams = useGen.getState().params): GenParams => ({ ...gen, ...doc.gen });
 
 /** 만화 캔버스의 참조 그림 한 벌. **지금 캔버스의 것**이 들어 있다 (생성 버튼은 지금 캔버스만 누를 수 있다).
- *  ★캔버스를 옮기면 떠나는 캔버스의 것을 담고 새 캔버스의 것으로 갈아 끼운다. 생성 모드의 탭과 같은 규칙이다 (`store/gen` 의 `tabImages`):
- *    그림 바이트라 파일에 안 적고 메모리에만 둔다. 앱을 다시 켜면 비어 있다 */
+ *  ★캔버스를 옮기면 떠나는 캔버스의 것을 담고 새 캔버스의 것으로 갈아 끼운다. 생성 모드의 탭과 달리
+ *    파일에 안 적고 메모리에만 둔다. 앱을 다시 켜면 비어 있다 */
 export const useComicInput = makeImageInput(() => {
   const s = useEditor.getState();
   const d = s.docs.find((x) => x.id === s.cur);

@@ -9,7 +9,7 @@ import { SEED_MODES, randomSeed, useGen, type ParamsHost } from "../store/gen";
 import { useQueue } from "../store/queue";
 import { allScenes, useWs } from "../store/workspace";
 import { useImageInput } from "../store/imageInput";
-import { ImageInputBadge } from "./ImageInputPanel";
+import { BaseFrame, ImageInputBadge } from "./ImageInputPanel";
 import { isGenerateKey, useUi } from "../store/ui";
 import { onEveryWindow, queryAnyWindow } from "../lib/floatWin";
 import { toast } from "../store/toast";
@@ -276,7 +276,12 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
     >
       {/* ★★아이콘을 안 붙인다 (사용자 지시 2026-08-19) — 이름이 이미 적혀 있고, 접었을 때는
           **v2 처럼 `Q`** 다 (그쪽 `collapsedQueueBtn`). 글자 하나가 아이콘보다 또렷하다. */}
-      {compact ? "Q" : busy || firing ? t("canvas.generating") : t("canvas.generate")}
+      {/* ★베이스 이미지가 걸려 있으면 버튼이 무엇을 하는지부터 다르게 적는다 (`BaseFrame` 의 ★계기) */}
+      {compact
+        ? "Q"
+        : busy || firing
+          ? t("canvas.generating")
+          : t(!img.baseImage ? "canvas.generate" : img.baseMode === "inpaint" ? "canvas.generateInpaint" : "canvas.generateI2i")}
       {/* ★몇 장을 만들지·얼마가 드는지를 **누르기 전에** 보여 준다.
           ★Opus 무료 구간이면 숫자 대신 **FREE** 다 (v2 `anlasFreeTag`, index.html:9438).
           ★★**강조는 값에만 건다** (사용자 지시 2026-08-25: *"강조할 때 장수 말고 가격만
@@ -312,16 +317,21 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
    *  ★★비어 있으면 아무것도 안 그리므로 생성 버튼이 줄을 다 쓴다 — 플러그인이 없을 때 화면이 달라지지 않는다.
    *  ★접힌 레일은 폭이 좁아 나눠 쓰면 둘 다 못 읽는다 — 거기서는 위아래로 쌓는다. */
   const genRow = (
-    <div style={{ display: "flex", flexDirection: compact ? "column" : "row", gap: "var(--sp-2)", alignItems: "stretch" }}>
-      <PluginSlot slot="generate.primary" compact={compact} primary />
-      {genBtn}
-    </div>
+    <BaseFrame compact={compact}>
+      <div style={{ display: "flex", flexDirection: compact ? "column" : "row", gap: "var(--sp-2)", alignItems: "stretch" }}>
+        <PluginSlot slot="generate.primary" compact={compact} primary />
+        {genBtn}
+      </div>
+    </BaseFrame>
   );
 
   // 접힌 레일 — 버튼만 남긴다. 여기서도 누를 수 있어야 접어 둔 채 계속 만든다
   if (compact) {
     return (
       <div style={{ padding: "var(--sp-2)", borderTop: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 4 }}>
+        {/* ★접어 둔 채로도 그림이 실린다는 것을 알린다 (2026-12-16: 레퍼런스가 탭에 남게 됐다).
+            ★버튼 **위**다 — 푸터는 아래에 붙어 있어 딱지가 나타나도 버튼이 안 움직인다 */}
+        <ImageInputBadge compact />
         {genRow}
         {/* ★플러그인이 둔 단추 — 없으면 아무것도 안 그린다 (`lib/pluginHost`, 자리 이름 generate.footer) */}
         <PluginSlot slot="generate.footer" compact={compact} />

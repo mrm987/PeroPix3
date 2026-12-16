@@ -24,6 +24,7 @@ import { planDelete, type DelPlan, type DelTarget } from "../lib/delPlan";
 export type { DelPlan, DelTarget } from "../lib/delPlan";
 // ★**형만** 가져온다 — `gen.ts` 가 이 파일을 부르므로 값으로 가져오면 순환이 된다
 import type { GenParams } from "./gen";
+import type { SavedInputs } from "./tabInputs";
 
 /** 워크스페이스 = 작업 상태 + 생성 이미지 저장소의 단위 (schema.md).
  *  카드·블록 저장소는 공용이라 여기 없다. */
@@ -196,6 +197,9 @@ export type WsTab = {
    *  ★담고 꺼내는 것은 `store/gen` 이 한다 (거기 ★★주) — 이 파일은 칸만 든다.
    *  ★없으면 지금 값을 그대로 쓴다 (옛 워크스페이스·새 탭). 처음 떠날 때 담긴다. */
   gen?: GenParams;
+  /** 그 탭에 걸어 둔 이미지 입력 (사용자 결정 2026-12-16, `store/tabInputs`). 그림은 id 로만 가리킨다.
+   *  `gen` 과 같이 담고 꺼내는 것은 `store/gen` 이 한다. 없으면 걸린 것이 없는 것이다 */
+  inputs?: SavedInputs;
 };
 
 /** 세트 탭의 **모든 씬** — 카드 순서대로 편다.
@@ -379,6 +383,8 @@ type S = {
   setActiveSceneGroup: (id: string) => void;
   /** 그 탭(`chars`)의 생성 옵션을 담아 둔다 (`store/gen` 이 부른다) */
   stashGen: (tabId: string, params: GenParams) => void;
+  /** 그 탭에 걸어 둔 이미지 입력을 적는다 (`store/gen` 이 부른다). 그대로면 아무 일도 안 한다 */
+  stashInputs: (tabId: string, inputs: SavedInputs | undefined) => void;
   /** 큰 그림 보기 설정을 고친다 (워크스페이스에 남는다) */
   setPreview: (patch: Partial<NonNullable<Spec["preview"]>>) => void;
   /** 셀은 이름만(빈 태그) 또는 이름+태그로 준다 — 포즈세트 카드가 후자다 */
@@ -1880,6 +1886,15 @@ export const useWs = create<S>((set, get) => ({
     const spec = get().spec;
     if (!spec?.tabs) return;
     set({ spec: { ...spec, tabs: spec.tabs.map((c) => (c.id === tabId ? { ...c, gen: params } : c)) } });
+    queueSave(get);
+  },
+
+  stashInputs(tabId, inputs) {
+    const spec = get().spec;
+    const tab = spec?.tabs?.find((c) => c.id === tabId);
+    // ★탭을 옮기면 그 탭의 것을 화면에 올리는 것만으로 여기가 불린다 — 같은 값이면 저장을 부르지 않는다
+    if (!spec || !tab || JSON.stringify(tab.inputs) === JSON.stringify(inputs)) return;
+    set({ spec: { ...spec, tabs: spec.tabs!.map((c) => (c.id === tabId ? { ...c, inputs } : c)) } });
     queueSave(get);
   },
 

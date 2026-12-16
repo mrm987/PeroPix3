@@ -471,6 +471,7 @@ export const ko: Dict = {
     refAdd: "레퍼런스 추가",
     refMasked: "이 모델은 인페인트에 Precise Reference 를 받지 않습니다. 레퍼런스 없이 생성됩니다.",
     refOutfitSkip: "이 모델은 Outfit 레퍼런스를 받지 않습니다. 그 레퍼런스는 빠집니다.",
+    notKept: "넣은 그림을 저장하지 못했습니다. 앱을 다시 켜면 이 그림을 쓸 수 없습니다.",
     /** 씬·큰 그림을 끌어 이 칸 위에 올렸을 때 (`ImageInputPanel` 의 `DropSlot`) */
     dropBase: "베이스 이미지로",
     dropRef: "레퍼런스로",
@@ -653,6 +654,8 @@ export const ko: Dict = {
     laneToBottom: "씬을 아래로 되돌리기",
     starAll: "전체 보기",
     generate: "생성",
+    generateI2i: "i2i 생성",
+    generateInpaint: "인페인트 생성",
     generateShortcut: "생성 (Ctrl+Enter)",
     generating: "생성 중…",
     generateAll: "전체 생성 ({n}셀)",

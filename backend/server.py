@@ -436,6 +436,13 @@ def _records_phase(todo: list[tuple[str, int]], layout: list[str] | None = None)
                 _RECORDS["done"] = i + 1
         for b in trash.sweep(WS_ROOT, forget=store.forget):
             print(f"[휴지통 비움] {b}")
+        for d in sorted(WS_ROOT.iterdir()) if WS_ROOT.is_dir() else []:
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            try:
+                store.sweep_inputs(d.name)
+            except Exception as e:
+                say("error", "inputs", f"{d.name}: 안 쓰는 이미지 입력을 빼지 못했습니다 ({e!r})")
         # ★옛 보관이 설정을 잃은 WebP 그림을 원본으로 되돌린다 (`keep.restore_webp`, 2026-11-29).
         #   저장 폴더 이전 **다음**이다 — 출처 표의 열쇠가 새 경로로 옮겨진 뒤에 원본을 찾는다.
         try:
@@ -792,6 +799,8 @@ class VibeCheckBody(BaseModel):
 
     model: str = "nai-diffusion-5-full"
     items: list[dict] = []
+    #: 탭에서 다시 읽은 그림(`@<id>`)을 찾을 워크스페이스
+    workspace: str | None = None
 
 
 class SpecBody(BaseModel):
@@ -1671,6 +1680,49 @@ def _inputs_of(heavy: dict) -> dict:
     return out
 
 
+class InputBody(BaseModel):
+    #: 이미지 입력의 원본 (base64, 접두어 없음)
+    image: str
+
+
+@app.put("/api/workspaces/{ws}/inputs/{rid}")
+async def put_input(ws: str, rid: str, body: InputBody):
+    """탭에 건 이미지 입력 하나를 둔다 (`Store.keep_input`). 값(갈래 · 세기)은 탭이 든다 — 화면의 자동 저장이 적는다."""
+    try:
+        await asyncio.to_thread(store.keep_input, ws, rid, body.image)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/workspaces/{ws}/inputs/{rid}")
+async def get_input(ws: str, rid: str):
+    """탭에 건 이미지 입력. ★id 는 그림마다 새로 짓고 내용이 안 바뀌므로 브라우저가 오래 들고 있어도 된다."""
+    image = await asyncio.to_thread(store.input_image, ws, rid)
+    if not image:
+        raise HTTPException(404, "그림이 없습니다")
+    return Response(base64.b64decode(image), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def _fill_inputs(body: GenBody) -> None:
+    """★★탭에 남아 있던 이미지 입력은 그림 대신 **`@<id>`** 로 온다 (`src/store/tabInputs.ts`). 여기서 그림으로 바꾼다.
+    ★못 찾으면 멈춘다 — 빼고 보내면 그 그림이 안 실린 결과가 말없이 나온다."""
+    def fill(image, what: str):
+        if not isinstance(image, str) or not image.startswith("@"):
+            return image
+        got = store.input_image(body.workspace, image[1:])
+        if not got:
+            raise HTTPException(404, f"걸어 둔 그림을 찾지 못했습니다. 빼고 다시 넣어 주세요: {what}")
+        return got
+
+    body.base_image = fill(body.base_image, "베이스 이미지")
+    body.base_mask = fill(body.base_mask, "마스크")
+    for key in ("vibe_transfer", "precise_references"):
+        setattr(body, key, [{k: fill(v, str(it.get("name") or "")) if k in ("image", "encoded") else v for k, v in it.items()}
+                            for it in getattr(body, key)])
+
+
 @app.post("/api/workspaces/{ws}/copy")
 async def copy_to_tab(ws: str, body: CopyBody):
     """그림 한 장을 **탭 하나에** 복사한다 (원본은 그대로).
@@ -2007,6 +2059,7 @@ async def _generate_one(body: GenBody) -> dict:
       「강화·인핸스가 여기로 온다」는 주석만 남아 사실과 어긋나 있었다 (강화도 큐를 쓴다).
       한 장을 만들 일이 다시 생기면 항목 하나짜리 큐로 넣는다: 그래야 취소·진행률·재연결
       복원이 그대로 따라온다."""
+    await asyncio.to_thread(_fill_inputs, body)
     req = _req_of(body)
     # ★강화 — 원본 파일을 읽어 베이스 이미지로 쓴다 (화면이 그림을 실어 보내지 않는다).
     #   ★여기서는 **목표 크기만 잡는다.** 그림을 그 크기로 리샘플하는 것은 조립부가 한다
@@ -2851,6 +2904,8 @@ async def vibe_cache_check(body: VibeCheckBody):
     v4 = "diffusion-4" in body.model
     for it in body.items or []:
         img = str(it.get("image") or "")
+        if img.startswith("@"):
+            img = await asyncio.to_thread(store.input_image, body.workspace or "", img[1:])
         info = float(it.get("info_extracted", 1.0) or 1.0)
         probe: dict = {
             "encoded": "y" if it.get("has_encoded") else "",

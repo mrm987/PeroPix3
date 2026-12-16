@@ -1,8 +1,9 @@
 import { api } from "../lib/backend";
 import { promptOf, useWs, type Spec } from "./workspace";
-import { defaultParams, queueGroup, tabImageSnap, useGen, type GenParams } from "./gen";
+import { defaultParams, queueGroup, useGen, type GenParams } from "./gen";
 import { usePrompt } from "./prompt";
 import { payloadOfSnap, useImageInput } from "./imageInput";
+import { openInputs } from "./tabInputs";
 import { resolveAccount, useAccounts } from "./accounts";
 import { randomSeed } from "../lib/seedRounds";
 import { liftCardLock } from "../lib/sceneCards";
@@ -24,8 +25,7 @@ export function paramsOfTab(spec: Spec, tabId: string | undefined, here: boolean
  *    그 탭에서 생성 버튼을 눌렀다면 읽었을 것을 **그 탭의 것으로** 모아 줄 뿐이다:
  *      · 프롬프트 — 위 줄 탭의 것 (보고 있는 탭이면 화면의 편집기)
  *      · 생성 옵션 — 그 탭에 담아 둔 것 (`tab.gen`). 없으면 탭을 옮겨 갔을 때와 같은 값
- *      · 이미지 입력 — 그 탭에 담아 둔 한 벌 (`tabImageSnap`). 메모리에만 있으므로 **다른 워크스페이스는 비어 있다**
- *        (그쪽을 열어도 비어 있는 것과 같다)
+ *      · 이미지 입력 — 그 탭에 담아 둔 한 벌 (`tab.inputs`, `store/tabInputs`)
  *  ★예전에는 이 파일이 따로 짜서 이미지 입력·순차 생성·슬롯당 장수·씬 목적지가 빠지고, 베이스가 비면
  *    캐릭터 프롬프트가 있어도 거절했다. 생성 옵션도 쓰이지 않는 `spec.params` 를 읽고 있었다.
  */
@@ -69,7 +69,7 @@ export async function queueToWorkspace(
   const params = paramsOfTab(spec, tabId, here);
   const images = live
     ? useImageInput.getState().payload()
-    : payloadOfSnap(here && tabId ? tabImageSnap(tabId) : null, params);
+    : payloadOfSnap(openInputs(tab?.inputs), params);
   const prompt = live ? usePrompt.getState().snapshot() : promptOf(spec, group);
   const account = resolveAccount(spec.account, useAccounts.getState().items);
   const tabName = tab?.name ?? null;

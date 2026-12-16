@@ -1595,8 +1595,9 @@ Principles:
   call that touches a workspace (prompt and scene edits, image inputs, generation options,
   generate). When it is not the one open on screen, the app does the work there in the background
   and leaves the user's screen alone; without `workspace` the call lands in whatever is open.
-  Image inputs (base image, vibes, references) are held in memory only and are dropped when the
-  user opens that workspace or you move on to another one - add them right before you generate.
+  Image inputs (base image, vibes, references) are saved on the tab: they stay after the user opens
+  that workspace and after a restart, and ride on every generation from that tab until they are
+  removed or switched off. Remove a base image (`clear_base_image`) once its images are queued.
   ★★**When the job is just making images from prompts you write, use `generate_images`, not
   `generate`.** It takes the whole input in one call (prompt, negative, characters, image inputs,
   options), queues exactly that and returns a `job_id` right away - it does not wait, so carry on
