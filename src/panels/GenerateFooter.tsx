@@ -234,6 +234,9 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
         ? Math.min(100, Math.round((mine.completed / mine.total) * 100))
         : 0;
 
+  /** 비용의 색. 강조색 버튼 위에서는 밝은 테마의 `--warn` 이 묻혀 `--warn-on` 을 쓴다 */
+  const costColor = off || firing ? "var(--warn)" : "var(--warn-on)";
+
   const genBtn = (
     <button
       data-generate="all"
@@ -295,7 +298,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
           <span style={{ opacity: 0.82 }}>·</span>
           <span
             data-gen-cost={paid ? "paid" : "free"}
-            style={paid ? { color: "var(--warn)" } : { opacity: 0.82 }}
+            style={paid ? { color: costColor } : { opacity: 0.82 }}
           >
             {cost.free ? "FREE" : t("gen.costAnlas", { a: cost.total })}
           </span>
@@ -307,7 +310,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
         <span
           data-gen-cost="paid"
           data-tip={t("gen.countCost", { n: count, a: cost.total })}
-          style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--warn)" }}
+          style={{ width: 6, height: 6, borderRadius: "50%", background: costColor }}
         />
       )}
     </button>

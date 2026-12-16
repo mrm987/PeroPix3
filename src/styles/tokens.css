@@ -82,6 +82,7 @@
   --char-c: #7a58b8;      /* 캐릭터 섹션 */
   --uc-c: #a8433b;        /* Undesired Content */
   --warn: #c07f18;
+  --warn-on: #ffe08a;     /* 강조색 버튼 위의 경고색 (생성 버튼의 비용) */
   --minus: #a8433b;       /* 음수 가중치 */
   --ok: #2d8a52;
   --err: #a8433b;
@@ -257,6 +258,7 @@
     --char-c: #9d8cf5;
     --uc-c: #e05555;
     --warn: #fbbf24;
+    --warn-on: #fbbf24;
     --minus: #e05555;
     --ok: #22c55e;
     --err: #e05555;
@@ -332,6 +334,7 @@
   --char-c: #9d8cf5;
   --uc-c: #e05555;
   --warn: #fbbf24;
+  --warn-on: #fbbf24;
   --minus: #e05555;
   --ok: #22c55e;
   --err: #e05555;

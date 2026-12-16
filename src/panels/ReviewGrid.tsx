@@ -48,6 +48,9 @@ type LbProps = { dims: { w: number; h: number } | null; onRemove: () => void };
 /** 카드 · 라이트박스 그림 판의 비율 — 생성 해상도를 따른다 (그림은 잘리지 않게 담는다) */
 const ratioOf = (r: number) => Math.min(16 / 9, Math.max(9 / 16, r || 1));
 const pad3 = (n: number) => String(n).padStart(3, "0");
+/** 그림 위 검은 바탕(장수 표시 · 휴지통)의 글자색. 바탕이 테마와 상관없이 검어서 글자도 고정이다 */
+const ON_IMG = "#ececf1";
+const ON_IMG_SOFT = "rgba(236, 236, 241, 0.72)";
 
 /** 만드는 중인 칸을 카드에 띄울 때 `shown` 에 담는 열쇠 — 그림 경로와 섞이지 않게 앞에 붙인다 */
 const WAIT = "wait:";
@@ -1217,8 +1220,8 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
             {/* ★여기 위의 휠만 이미지를 바꾼다. 바깥 여백(7px)까지 받아서 작은 표시를 정확히 안 겨눠도 된다 */}
             {slots > 1 && (
               <span data-review-takes={c.id} data-tip={t("review.wheelTakes")} style={{ position: "absolute", left: 0, bottom: 0, padding: 7 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink)", fontSize: "var(--text-2xs)" }}>
-                <span style={{ display: "grid", color: "var(--ink-soft)" }}>{Icon.stack12}</span>
+              <span style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 7px", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: ON_IMG, fontSize: "var(--text-2xs)" }}>
+                <span style={{ display: "grid", color: ON_IMG_SOFT }}>{Icon.stack12}</span>
                 {pos + 1}/{slots}
                 {slots <= 12 && (
                   <>
@@ -1263,7 +1266,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
                   e.stopPropagation();
                   p.onRemoveImg(it, file);
                 }}
-                style={{ position: "absolute", right: 7, bottom: 7, width: 26, height: 24, display: "grid", placeItems: "center", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: "var(--ink-soft)" }}
+                style={{ position: "absolute", right: 7, bottom: 7, width: 26, height: 24, display: "grid", placeItems: "center", borderRadius: 5, background: "rgba(0,0,0,0.68)", color: ON_IMG_SOFT }}
               >
                 {Icon.trash}
               </button>
