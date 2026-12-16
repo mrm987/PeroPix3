@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../components/Icon";
 import { Help } from "../components/Tip";
@@ -35,7 +35,9 @@ const readDropped = (path: string) =>
     body: JSON.stringify({ name: path.split(/[\\/]/).pop() || path, path }),
   });
 
-/** 이미지 입력 — Vibe Transfer · Precise Reference · 베이스 이미지.
+/** 이미지 입력 — Vibe Transfer · Precise Reference · Image2Image.
+ *  ★★화면의 이름은 **공홈 용어 그대로**다: 묶음 「Reference Images」, 칸 「Image2Image」·「Vibe Transfer」·「Precise Reference」
+ *    (사용자 지시 2026-12-16: *"용어가 달라서 헷갈리네 베이스 이미지가 아니고 공홈 용어대로 바꿔"*). 주석의 「베이스 이미지」는 Image2Image·인페인트에 거는 그림이다.
  *
  *  ★v2 의 `Vibe / Character Ref` 절과 베이스 이미지 절을 옮긴 것이다
  *    (index.html:8998-9063 · 18362-18700). 값·범위·배타 규칙은 **원문 그대로**다. */
@@ -330,7 +332,7 @@ export function ImageInputPanel({
 
       {!refsOnly && (
       <DropSlot id="base" label={t("imgIn.dropBase")} onImage={dropBase}>
-      <Section label={t("imgIn.base")} data-sec="base" flashKey="base">
+      <Section label={t("imgIn.i2i")} data-sec="base" flashKey="base">
         {s.baseImage ? (
           <Card
             src={inputSrc(s.baseImage)}
@@ -993,27 +995,57 @@ export function ImageInputBadge({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** 베이스 이미지가 걸려 있으면 **생성 버튼을 주황 테두리로 감싸고** 그 위에 무엇이 걸렸는지 적는다.
+/** 푸터는 진행할 때마다 다시 그려진다. 그림이 수 MB 짜리 글일 수 있어 주소를 새로 짓지 않게 나눈다 */
+const FrameThumb = memo(function FrameThumb({ image, size }: { image: string; size: number | string }) {
+  return (
+    <img
+      src={inputSrc(image)}
+      alt=""
+      // ★메타데이터에서 되살린 바이브는 그림이 없어 투명 한 점이다 — 바탕이 없으면 아무것도 없는 것처럼 보인다
+      style={{ width: size, aspectRatio: "1", objectFit: "cover", borderRadius: "var(--r-1)", background: "var(--panel)", flexShrink: 0, display: "block" }}
+    />
+  );
+});
+
+/** 한 줄에 늘어놓는 섬네일 수 — 바이브는 16장까지 들어간다 */
+const FRAME_THUMBS = 3;
+
+/** 참조 이미지가 하나라도 실리면 **생성 버튼을 주황 테두리로 감싸고** 그 위에 무엇이 걸렸는지 종류마다 한 줄씩 적는다.
  *  ★계기 (사용자 지적 2026-12-16): *"베이스 이미지 걸려있다는 표시 좀 더 강하게 해줘. 저거 모르고 생성하면 그냥 날리는거라."*
- *    베이스 이미지는 켜고 끄는 스위치가 없어 걸려 있으면 언제나 나가고, 탭에 남아 앱을 다시 켜도 그대로다.
- *  ★바이브·레퍼런스는 이렇게 안 한다 — 계속 걸어 두고 쓰는 것이라 늘 켜진 경고가 된다 (`ImageInputBadge` 가 센다).
+ *    탭에 남아 앱을 다시 켜도 그대로 나간다.
+ *  ★★**Image2Image 만이 아니다** (사용자 정정 같은 날: *"참조 이미지가 뭐든 들어있으면 다 생성 버튼에 표시해달라는 말이었는데
+ *    지금 베이스 이미지만 해놨음"*). 세는 것은 딱지와 같이 **실제로 실리는 것**뿐이다 (`useImageInput.riding()`).
+ *  ★줄 끝의 버튼은 그 종류를 이번 생성에서 뺀다 — Image2Image 는 끄는 스위치가 없어 빼고, 나머지는 묶음을 끈다(담아 둔 것은 남는다).
  *  ★테두리와 안쪽 여백만큼 바깥으로 물린다 (`margin`) — 걸고 빼도 생성 버튼이 안 움직인다. */
-export function BaseFrame({ compact = false, children }: { compact?: boolean; children: ReactNode }) {
+export function InputFrame({ compact = false, children }: { compact?: boolean; children: ReactNode }) {
   const t = useI18n((s) => s.t);
-  const image = useImageInput((s) => s.baseImage);
-  const name = useImageInput((s) => s.baseName);
-  const mode = useImageInput((s) => s.baseMode);
-  const clearBase = useImageInput((s) => s.clearBase);
-  // ★그림이 수 MB 짜리 글일 수 있다 — 푸터는 진행할 때마다 다시 그려지므로 주소를 새로 짓지 않는다
-  const src = useMemo(() => (image ? inputSrc(image) : ""), [image]);
-  const title = t("imgIn.sumBase", { mode: t(mode === "inpaint" ? "imgIn.inpaint" : "imgIn.i2i") });
+  const s = useImageInput();
+  // ★모델을 바꾸면 딸려 바뀐다 (`ImageInputBadge` 와 같다)
+  useGen((g) => g.params.model);
+  const ride = s.riding();
+  const rows: { kind: string; title: string; items: { name: string; image: string }[]; tip: string; off: () => void }[] = [];
+  if (s.baseImage)
+    rows.push({
+      kind: s.baseMode,
+      title: t(s.baseMode === "inpaint" ? "imgIn.inpaint" : "imgIn.i2i"),
+      items: [{ name: s.baseName, image: s.baseImage }],
+      tip: t("imgIn.baseClear"),
+      off: s.clearBase,
+    });
+  const group = (kind: string, label: string, items: { name: string; image: string }[], off: () => void) => {
+    if (items.length)
+      rows.push({ kind, title: t("imgIn.sumGroup", { label, n: items.length }), items, tip: t("imgIn.groupOff", { label }), off });
+  };
+  group("vibe", t("imgIn.vibe"), ride.vibes, () => s.setVibeOn(false));
+  group("ref", t("imgIn.ref"), ride.refs, () => s.setRefOn(false));
+  const any = rows.length > 0;
   const pad = compact ? 2 : 3;
   // ★감싸는 상자는 **늘 그린다** — 걸고 뺄 때 상자가 생겼다 없어지면 안의 버튼과 플러그인 자리가 새로 마운트된다
   return (
     <div
-      data-base-frame={image ? mode : undefined}
+      data-input-frame={any ? rows.map((r) => r.kind).join(" ") : undefined}
       style={
-        image
+        any
           ? {
               border: "1px solid var(--warn)",
               borderRadius: "var(--r-3)",
@@ -1024,58 +1056,82 @@ export function BaseFrame({ compact = false, children }: { compact?: boolean; ch
           : undefined
       }
     >
-      {image && (
-        <div
-          data-tip={compact ? [title, name].filter(Boolean).join("\n") : undefined}
-          style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)", minWidth: 0, marginBottom: pad }}
-        >
-          <img
-            src={src}
-            alt=""
-            style={{
-              width: compact ? "100%" : 34,
-              aspectRatio: "1",
-              objectFit: "cover",
-              borderRadius: "var(--r-1)",
-              flexShrink: 0,
-            }}
-          />
-          {!compact && (
-            <>
-              <div style={{ flex: 1, minWidth: 0, lineHeight: 1.4 }}>
-                <div style={{ color: "var(--warn)", fontSize: "var(--text-xs)", fontWeight: "var(--w-semi)" }}>{title}</div>
-                <div
-                  data-tip={name}
-                  style={{
-                    fontSize: "var(--text-3xs)",
-                    color: "var(--ink-soft)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {name}
+      {rows.map((r) => {
+        const tip = [r.title, ...nameLines(r.items, t)].join("\n");
+        const rest = r.items.length - FRAME_THUMBS;
+        return (
+          <div
+            key={r.kind}
+            data-input-row={r.kind}
+            data-tip={tip}
+            style={{ position: "relative", display: "flex", alignItems: "center", gap: "var(--sp-3)", minWidth: 0, marginBottom: pad }}
+          >
+            {compact ? (
+              // ★레일은 폭이 좁아 첫 장만 보이고 장 수를 모서리에 적는다
+              <>
+                <FrameThumb image={r.items[0].image} size="100%" />
+                {r.items.length > 1 && <span style={railCount}>{r.items.length}</span>}
+              </>
+            ) : (
+              <>
+                <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                  {r.items.slice(0, FRAME_THUMBS).map((it, i) => (
+                    <FrameThumb key={i} image={it.image} size={34} />
+                  ))}
+                  {rest > 0 && (
+                    <span style={{ padding: "0 2px", fontSize: "var(--text-3xs)", color: "var(--ink-soft)" }}>+{rest}</span>
+                  )}
                 </div>
-              </div>
-              <button
-                data-base-frame-clear
-                onClick={clearBase}
-                data-tip={t("imgIn.baseClear")}
-                style={{ flexShrink: 0, display: "grid", padding: "var(--sp-2)", color: "var(--warn)" }}
-              >
-                {Icon.close12}
-              </button>
-            </>
-          )}
-        </div>
-      )}
+                <div style={{ flex: 1, minWidth: 0, lineHeight: 1.4 }}>
+                  <div style={{ ...frameLine, color: "var(--warn)", fontSize: "var(--text-xs)", fontWeight: "var(--w-semi)" }}>{r.title}</div>
+                  <div style={{ ...frameLine, fontSize: "var(--text-3xs)", color: "var(--ink-soft)" }}>
+                    {r.items.slice(0, TIP_MAX).map((it, i) => (
+                      <span key={i} style={{ marginRight: "var(--sp-3)" }}>{it.name}</span>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  data-input-row-off={r.kind}
+                  onClick={r.off}
+                  data-tip={r.tip}
+                  style={{ flexShrink: 0, display: "grid", padding: "var(--sp-2)", color: "var(--warn)" }}
+                >
+                  {Icon.close12}
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })}
       {children}
     </div>
   );
 }
 
+const frameLine = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+const railCount = {
+  position: "absolute",
+  right: 2,
+  bottom: 2,
+  padding: "0 4px",
+  borderRadius: "var(--r-1)",
+  background: "rgba(0,0,0,0.7)",
+  color: "#fff",
+  fontSize: "var(--text-3xs)",
+  fontWeight: "var(--w-semi)",
+  lineHeight: 1.5,
+  fontVariantNumeric: "tabular-nums",
+} as const;
+
 /** 목록은 여섯 줄에서 끊는다 — 바이브는 16장까지 들어가는데 다 적으면 툴팁이 화면을 덮는다 */
 const TIP_MAX = 6;
+
+/** 이름을 한 줄씩 (여섯 줄까지, 나머지는 장 수로) */
+function nameLines(list: { name: string }[], t: (key: string, vars?: Record<string, string | number>) => string) {
+  const out = list.slice(0, TIP_MAX).filter((it) => it.name).map((it) => t("imgIn.sumItem", { name: it.name }));
+  if (list.length > TIP_MAX) out.push(t("imgIn.sumMore", { n: list.length - TIP_MAX }));
+  return out;
+}
 
 /** 딱지의 툴팁 — **실리는 것만** 한 줄씩 적는다 (딱지가 세는 것과 같은 목록이다).
  *  ★★**조각을 코드에서 잇지 않는다** (`lib/tipText.test.ts` ⑤번 판정). 괄호도 가운뎃점도
@@ -1088,14 +1144,12 @@ function inputTip(
   const out = [t("imgIn.sumTitle")];
   const group = (label: string, list: { name: string }[]) => {
     if (!list.length) return;
-    out.push(t("imgIn.sumGroup", { label, n: list.length }));
-    for (const it of list.slice(0, TIP_MAX)) out.push(t("imgIn.sumItem", { name: it.name }));
-    if (list.length > TIP_MAX) out.push(t("imgIn.sumMore", { n: list.length - TIP_MAX }));
+    out.push(t("imgIn.sumGroup", { label, n: list.length }), ...nameLines(list, t));
   };
   if (s.baseImage) {
     // ★베이스 그림에는 켜고 끄는 스위치가 없다 — 걸려 있으면 언제나 나간다
-    out.push(t("imgIn.sumBase", { mode: t(s.baseMode === "inpaint" ? "imgIn.inpaint" : "imgIn.i2i") }));
-    if (s.baseName) out.push(t("imgIn.sumItem", { name: s.baseName }));
+    out.push(t(s.baseMode === "inpaint" ? "imgIn.inpaint" : "imgIn.i2i"));
+    out.push(...nameLines([{ name: s.baseName }], t));
   }
   group(t("imgIn.vibe"), ride.vibes);
   group(t("imgIn.ref"), ride.refs);

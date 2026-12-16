@@ -381,7 +381,7 @@ function Sheet({
               ★원본 바이트가 안 왔으면 눌러도 아무 일이 없으므로 아예 안 낸다 */}
           {!vibeFile && !!m?.data && (
             <button data-drop-base disabled={busy} onClick={() => void asBase()} style={btn}>
-              {t("imgIn.base")}
+              {t("imgIn.i2i")}
             </button>
           )}
           {/* ★모델이 못 하는 것은 안 낸다 — V5 에는 Vibe 가 없다 */}

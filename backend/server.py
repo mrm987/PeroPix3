@@ -1716,7 +1716,7 @@ def _fill_inputs(body: GenBody) -> None:
             raise HTTPException(404, f"걸어 둔 그림을 찾지 못했습니다. 빼고 다시 넣어 주세요: {what}")
         return got
 
-    body.base_image = fill(body.base_image, "베이스 이미지")
+    body.base_image = fill(body.base_image, "Image2Image")
     body.base_mask = fill(body.base_mask, "마스크")
     for key in ("vibe_transfer", "precise_references"):
         setattr(body, key, [{k: fill(v, str(it.get("name") or "")) if k in ("image", "encoded") else v for k, v in it.items()}

@@ -9,7 +9,7 @@ import { SEED_MODES, randomSeed, useGen, type ParamsHost } from "../store/gen";
 import { useQueue } from "../store/queue";
 import { allScenes, useWs } from "../store/workspace";
 import { useImageInput } from "../store/imageInput";
-import { BaseFrame, ImageInputBadge } from "./ImageInputPanel";
+import { ImageInputBadge, InputFrame } from "./ImageInputPanel";
 import { isGenerateKey, useUi } from "../store/ui";
 import { onEveryWindow, queryAnyWindow } from "../lib/floatWin";
 import { toast } from "../store/toast";
@@ -276,7 +276,7 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
     >
       {/* ★★아이콘을 안 붙인다 (사용자 지시 2026-08-19) — 이름이 이미 적혀 있고, 접었을 때는
           **v2 처럼 `Q`** 다 (그쪽 `collapsedQueueBtn`). 글자 하나가 아이콘보다 또렷하다. */}
-      {/* ★베이스 이미지가 걸려 있으면 버튼이 무엇을 하는지부터 다르게 적는다 (`BaseFrame` 의 ★계기) */}
+      {/* ★베이스 이미지가 걸려 있으면 버튼이 무엇을 하는지부터 다르게 적는다 (`InputFrame` 의 ★계기) */}
       {compact
         ? "Q"
         : busy || firing
@@ -317,12 +317,12 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
    *  ★★비어 있으면 아무것도 안 그리므로 생성 버튼이 줄을 다 쓴다 — 플러그인이 없을 때 화면이 달라지지 않는다.
    *  ★접힌 레일은 폭이 좁아 나눠 쓰면 둘 다 못 읽는다 — 거기서는 위아래로 쌓는다. */
   const genRow = (
-    <BaseFrame compact={compact}>
+    <InputFrame compact={compact}>
       <div style={{ display: "flex", flexDirection: compact ? "column" : "row", gap: "var(--sp-2)", alignItems: "stretch" }}>
         <PluginSlot slot="generate.primary" compact={compact} primary />
         {genBtn}
       </div>
-    </BaseFrame>
+    </InputFrame>
   );
 
   // 접힌 레일 — 버튼만 남긴다. 여기서도 누를 수 있어야 접어 둔 채 계속 만든다

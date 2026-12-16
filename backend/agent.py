@@ -815,7 +815,7 @@ class Tools:
                         "variety_plus": {"type": "boolean"}, "transparent_bg": {"type": "boolean"},
                         "furry_mode": {"type": "boolean"},
                     }),
-                    "base": obj({"image": s("i2i · 인페인트 바탕 그림. 절대 경로 · gallery:번호 · gallery:경로 · output:경로(이 워크스페이스) · 보관함 이름"),
+                    "base": obj({"image": s("Image2Image · 인페인트에 쓸 그림. 절대 경로 · gallery:번호 · gallery:경로 · output:경로(이 워크스페이스) · 보관함 이름"),
                                  "strength": n("얼마나 바꾸나 0~1 (기본 0.7)"), "noise": n("노이즈 0~1 (기본 0, 인페인트에서는 안 쓴다)"),
                                  "mask": s("주면 **인페인트**다. 다시 그릴 곳을 흰색, 남길 곳을 검은색으로 칠한 그림 (image 와 같은 꼴로 가리킨다. 바탕 그림과 같은 크기로 만든다. "
                                            "다르면 요청 해상도로 늘려 맞춘다). 인페인트는 바이브를 못 쓰고, 레퍼런스는 그 모델이 받을 때만 쓴다"),
@@ -1595,9 +1595,9 @@ Principles:
   call that touches a workspace (prompt and scene edits, image inputs, generation options,
   generate). When it is not the one open on screen, the app does the work there in the background
   and leaves the user's screen alone; without `workspace` the call lands in whatever is open.
-  Image inputs (base image, vibes, references) are saved on the tab: they stay after the user opens
+  Image inputs (the Image2Image / inpaint image, vibes, precise references) are saved on the tab: they stay after the user opens
   that workspace and after a restart, and ride on every generation from that tab until they are
-  removed or switched off. Remove a base image (`clear_base_image`) once its images are queued.
+  removed or switched off. Remove the Image2Image image (`clear_base_image`) once its images are queued.
   ★★**When the job is just making images from prompts you write, use `generate_images`, not
   `generate`.** It takes the whole input in one call (prompt, negative, characters, image inputs,
   options), queues exactly that and returns a `job_id` right away - it does not wait, so carry on
