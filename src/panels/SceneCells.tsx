@@ -251,6 +251,8 @@ export function SceneCells(p: {
   heights?: number[];
   /** 세로 모드 — 그 줄에 사용자가 정한 높이. 펼친 씬은 글이 짧아도 이만큼은 된다 */
   heightOf?: (dest: string) => number;
+  /** 세로 모드 — 품에 남는 높이를 줄들이 나눠 갖는다 (검수 카드에서 글 상자를 연 동안). 글이 긴 줄은 글만큼 되고 나머지가 덜 갖는다 */
+  grow?: boolean;
   /** 펼쳐 있나 — 접혀 있으면 넘치는 칩을 자르고 `+n` */
   expanded: boolean;
   /** 이 줄의 글 상자를 바로 연다 (`""` 는 첫 줄) */
@@ -305,12 +307,13 @@ export function SceneCells(p: {
               position: "relative",
               display: "flex",
               flexDirection: p.label ? "row" : "column",
-              alignItems: p.label ? "flex-start" : undefined,
+              /* ★줄 이름이 있어도 목록은 **칸 높이를 채운다** (늘이기, 기본값). 위로 붙이면(`flex-start`) 목록이 제 내용만큼 커져서
+                 `clamp` 가 안 잘리고 칩이 아래 칸과 카드 밖으로 넘쳤다 (사용자 지적 2026-12-16: 검수 카드의 대상 여럿) */
               gap: p.label ? 4 : undefined,
               minWidth: 0,
               padding: 2,
               ...(p.vert
-                ? { borderTop: "1px solid var(--line-soft)", ...(p.expanded ? { minHeight: p.heightOf?.(col.dest) ?? LINE_H } : { height: h }) }
+                ? { borderTop: "1px solid var(--line-soft)", ...(p.expanded ? { minHeight: p.heightOf?.(col.dest) ?? LINE_H, flex: p.grow ? "1 0 auto" : undefined } : { height: h }) }
                 : { width: p.widthOf?.(col.dest) ?? 200, flexShrink: 0, borderLeft: "1px solid var(--line-soft)" }),
             }}
           >

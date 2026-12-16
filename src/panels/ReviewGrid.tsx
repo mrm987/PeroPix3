@@ -14,7 +14,7 @@ import { TYPE } from "../styles/type";
 import { useGen } from "../store/gen";
 import { usePrompt } from "../store/prompt";
 import { runningPendingId, stepKey, useQueue, type Pending } from "../store/queue";
-import { isGenerateKey, useUi } from "../store/ui";
+import { LINE_H, isGenerateKey, useUi } from "../store/ui";
 import { usePreviews, withPreviews, isPreviewFile } from "../store/previews";
 import { useReview } from "../store/review";
 import { useSceneFocus } from "../store/sceneFocus";
@@ -1040,10 +1040,8 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       : state === "redo"
         ? "color-mix(in srgb, var(--err) 65%, var(--line))"
         : "var(--line)";
-  /* 프롬프트 칸의 높이 — 접힌 동안은 잘라 보이고(`+n`), 고치는 동안은 카드 높이를 다 쓴다 */
-  const fillH = Math.max(71, p.editH - 44);
-  const clampHs = cols.map(() => (cols.length === 1 ? 71 : 47));
-  const editHOf = () => (cols.length === 1 ? fillH : Math.max(47, Math.floor(fillH / cols.length) - 2));
+  /* 접힌 프롬프트 칸의 높이 — 넘치는 칩은 잘라 보인다(`+n`). 대상이 여럿이면 칸마다 칩 두 줄이 온전히 들어가는 일반 모드의 줄 높이다 */
+  const clampHs = cols.map(() => (cols.length === 1 ? 71 : LINE_H));
 
   return (
     <div
@@ -1224,7 +1222,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: 1, minHeight: 0 } : null) }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: "1 0 auto" } : null) }}>
         {!editing && (
           <JudgeButtons pass={j === "ok"} redo={!!c.redo} noPass={!file} noRedo={!it.files.length} onPass={() => file && p.onPass(it, file)} onRedo={() => p.onRedo(it)} />
         )}
@@ -1234,7 +1232,9 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
             e.stopPropagation();
             p.onSelect(it);
           }}
-          style={editing ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } : { minWidth: 0 }}
+          /* ★고치는 동안은 카드 높이를 다 쓰고, 글이 그보다 길면 **카드가 자란다.** 세로로 늘어놓으면(`column`) `SceneCells` 의 기본 크기가
+             0 이라 카드가 안 자라고 칩이 카드 밖으로 나갔다 (게스트 실측 2026-12-16) */
+          style={editing ? { flex: "1 0 auto", display: "flex", minWidth: 0 } : { minWidth: 0 }}
         >
           <SceneCells
             id={c.id}
@@ -1244,7 +1244,8 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
             onChange={(patch) => p.onPatchCell(it, patch)}
             vert
             heights={clampHs}
-            heightOf={editing ? editHOf : () => 0}
+            heightOf={() => 0}
+            grow={editing}
             expanded={editing || more}
             typingLine={p.typing === c.id ? "" : null}
             label={cols.length > 1 ? (col) => <LineLabel dest={col.dest} /> : undefined}
