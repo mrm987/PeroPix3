@@ -354,7 +354,7 @@ export const ja: Dict = {
     size: "Upscale Amount",
     magnitude: "Magnitude",
     advanced: "高度（強度・ノイズを直接）",
-    hint: "Image2Image 強度 {s}・ノイズ {n} で描き直します。",
+    hint: "i2i 強度 {s}・ノイズ {n} で描き直します。",
     run: "強化する",
     button: "強化",
     targets: "対象",
@@ -630,7 +630,7 @@ export const ja: Dict = {
     laneToBottom: "シーンを下に戻す",
     starAll: "すべて表示",
     generate: "生成",
-    generateI2i: "Image2Image 生成",
+    generateI2i: "i2i 生成",
     generateInpaint: "インペイント生成",
     generateShortcut: "生成 (Ctrl+Enter)",
     generating: "生成中…",
@@ -1301,7 +1301,7 @@ export const ja: Dict = {
     tagger: "タガーに送る（画像からタグを自動抽出）",
     /** ★글자로 남는 **유일한** 단추다 — 이름 자체가 짧은 낱말이라 아이콘이 오히려 흐리다.
      *  ★군더더기를 붙이지 않는다 (사용자 지적 2026-08-19: 「이 그림으로 (i2i)」였다) */
-    i2i: "Image2Image",
+    i2i: "i2i",
     inpaint: "インペイント",
     seedSet: "シード {n} に固定",
     sentI2i: "画像入力に入れました",

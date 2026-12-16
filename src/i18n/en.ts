@@ -354,7 +354,7 @@ export const en = {
     size: "Upscale Amount",
     magnitude: "Magnitude",
     advanced: "Advanced (set strength and noise)",
-    hint: "Redraws at Image2Image strength {s}, noise {n}. The result is saved as a new image.",
+    hint: "Redraws at i2i strength {s}, noise {n}. The result is saved as a new image.",
     run: "Enhance",
     button: "Enhance",
     targets: "Targets",
@@ -633,7 +633,7 @@ export const en = {
     laneToBottom: "Move scenes back to the bottom",
     starAll: "Show all",
     generate: "Generate",
-    generateI2i: "Generate Image2Image",
+    generateI2i: "Generate i2i",
     generateInpaint: "Generate inpaint",
     generateShortcut: "Generate (Ctrl+Enter)",
     generating: "Generating…",
@@ -1304,7 +1304,7 @@ export const en = {
     tagger: "Send to Tagger (auto-extract tags from this image)",
     /** ★글자로 남는 **유일한** 단추다 — 이름 자체가 짧은 낱말이라 아이콘이 오히려 흐리다.
      *  ★군더더기를 붙이지 않는다 (사용자 지적 2026-08-19: 「이 그림으로 (i2i)」였다) */
-    i2i: "Image2Image",
+    i2i: "i2i",
     inpaint: "Inpaint",
     seedSet: "Seed {n} locked in",
     sentI2i: "Loaded into image input",

@@ -653,7 +653,7 @@ export const ko: Dict = {
     laneToBottom: "씬을 아래로 되돌리기",
     starAll: "전체 보기",
     generate: "생성",
-    generateI2i: "Image2Image 생성",
+    generateI2i: "i2i 생성",
     generateInpaint: "인페인트 생성",
     generateShortcut: "생성 (Ctrl+Enter)",
     generating: "생성 중…",
@@ -1337,7 +1337,7 @@ export const ko: Dict = {
     tagger: "태거로 보내기 (이미지에서 태그 자동 추출)",
     /** ★글자로 남는 **유일한** 단추다 — 이름 자체가 짧은 낱말이라 아이콘이 오히려 흐리다.
      *  ★군더더기를 붙이지 않는다 (사용자 지적 2026-08-19: 「이 그림으로 (i2i)」였다) */
-    i2i: "Image2Image",
+    i2i: "i2i",
     inpaint: "인페인트",
     seedSet: "시드 {n} 로 고정",
     sentI2i: "이미지 입력에 넣었습니다",
