@@ -3036,7 +3036,12 @@ def _sent_from_record(ws: str, file: str) -> dict:
       밖에서 가져온 그림에는 기록이 없어 그림에 남은 `tag_hint_*` 를 보고, 없으면 짐작한다
       (`meta.normalize`)."""
     # ★무거운 것은 `records.db` 에 있다 (`recordsdb` 머리 주석)
-    res = store.heavy_of(ws, file).get("resolved") or {}
+    return _sent_of(store.heavy_of(ws, file))
+
+
+def _sent_of(heavy: dict) -> dict:
+    """기록 한 장(`store.heavy_of`)에서 보낸 값을 꺼낸다 — `_sent_from_record` 의 본문"""
+    res = heavy.get("resolved") or {}
     par = res.get("parameters") or {}
     out: dict = {}
     m = res.get("model")
@@ -3069,25 +3074,58 @@ def _model_from_record(ws: str, file: str) -> str:
     return nai.base_model(m) if isinstance(m, str) else ""
 
 
+def _with_env(m: dict, env) -> dict:
+    """메타데이터에 **그 그림을 뽑을 때의 화면 구조**(`env`)를 얹는다 — 화면이 프롬프트를 블록 단위로 가르는 데 쓴다
+    (`src/lib/metaBlocks`, 사용자 지시 2026-12-17). ★블록 나눔은 그림 파일에 없고 기록에만 있다.
+    ★없으면 안 얹는다 — 화면은 그때 지금처럼 한 덩어리로 보인다."""
+    if isinstance(env, dict):
+        m["env"] = env
+    return m
+
+
+def _env_at(path: Path) -> dict | None:
+    """파일 자리로 그 그림의 구조를 찾는다 — 워크스페이스 안이면 그 기록, 보관함이면 출처의 기록 (`keep.origin_of`).
+    ★EXIF 리더처럼 **경로만 오는 자리**가 쓴다. 밖의 그림이면 `None`. ★디스크를 읽는다 — 스레드에서 부른다."""
+    try:
+        p = path.resolve()
+        for root in (WS_ROOT, KEEP_DIR):
+            base = root.resolve()
+            if not p.is_relative_to(base):
+                continue
+            rel = p.relative_to(base).as_posix()
+            if root == KEEP_DIR:
+                o = keep.origin_of(KEEP_DIR, rel)
+                return store.heavy_of(o["workspace"], o["file"]).get("env") if o else None
+            ws, _, file = rel.partition("/")
+            return store.heavy_of(ws, file).get("env") if file else None
+    except Exception:
+        return None
+    return None
+
+
+def _gallery_meta_read(ws: str, file: str, p: Path):
+    """`gallery_meta` 의 몸통 — 기록과 그림을 읽는다. ★스레드에서만 부른다."""
+    heavy = store.heavy_of(ws, file)
+    # ★★프리셋은 **기록이 정본**이다 (그림에는 null 로 비워져 온다, `_sent_from_record`).
+    sent = _sent_of(heavy)
+    m = meta.read(p, sent)
+    # ★그림에 모델 id 가 없을 때만 기록에서 채운다 — 그림이 언제나 정본이다
+    if m is not None and not m.get("nai_model") and sent.get("model"):
+        m["nai_model"] = sent["model"]
+    if m is not None:
+        _with_env(m, heavy.get("env"))
+    return m
+
+
 @app.get("/api/gallery/{ws}/meta")
 async def gallery_meta(ws: str, file: str):
     """고른 **한 장**의 메타데이터. 목록에서는 안 읽는다 (수백 장이면 그것만으로 몇 초다)."""
     p = store.file_path(ws, file)
     if not p:
         raise HTTPException(404, "not found")
-
-    def read():
-        # ★★프리셋은 **기록이 정본**이다 (그림에는 null 로 비워져 온다, `_sent_from_record`).
-        sent = _sent_from_record(ws, file)
-        m = meta.read(p, sent)
-        # ★그림에 모델 id 가 없을 때만 기록에서 채운다 — 그림이 언제나 정본이다
-        if m is not None and not m.get("nai_model") and sent.get("model"):
-            m["nai_model"] = sent["model"]
-        return m
-
     # ★기록 읽기와 그림 메타 읽기가 함께 있다 — 루프에서 하면 서버가 선다
     #   (위 「이벤트 루프에서 하면 안 되는 일」 ★★주)
-    return {"file": file, "meta": await asyncio.to_thread(read)}
+    return {"file": file, "meta": await asyncio.to_thread(_gallery_meta_read, ws, file, p)}
 
 
 KEEP_DIR = APP_DIR / "gallery"
@@ -3371,7 +3409,13 @@ async def keep_meta(file: str):
     p = keep.safe_folder(KEEP_DIR, file)
     if not p.is_file():
         raise HTTPException(404, "not found")
-    return {"meta": meta.read(p) or {}}
+
+    def read():
+        m = meta.read(p) or {}
+        # ★구조는 **출처**의 기록에 있다 (`_env_at`) — 메타데이터가 없는 그림에는 얹지 않는다
+        return _with_env(m, _env_at(p)) if m else m
+
+    return {"meta": await asyncio.to_thread(read)}
 
 
 @app.get("/api/keep/origin")
@@ -3498,11 +3542,17 @@ async def tools_read(body: ToolItem):
 
 @app.post("/api/tools/meta")
 async def tools_meta(body: ToolItem):
-    """★**밖에서 가져온 그림**도 읽는다. 저장하지 않는다 — 읽고 버린다."""
+    """★**밖에서 가져온 그림**도 읽는다. 저장하지 않는다 — 읽고 버린다.
+    ★앱이 만든 그림(워크스페이스·보관함)이면 구조도 얹는다 (`_env_at`) — 밖의 그림이면 메타데이터뿐이다."""
+    it = body.model_dump()
     try:
-        return {"meta": tools_mod.read_meta(WS_ROOT, body.model_dump())}
+        m = tools_mod.read_meta(WS_ROOT, it)
     except (ValueError, OSError) as e:
         raise HTTPException(400, str(e))
+    src = tools_mod._src_of(WS_ROOT, it)
+    if src is not None and m.get("kind"):
+        _with_env(m, await asyncio.to_thread(_env_at, src))
+    return {"meta": m}
 
 
 @app.post("/api/tools/meta-upload")

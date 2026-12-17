@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Icon } from "../components/Icon";
 import { reproWarn } from "../lib/reproWarn";
 import { t, useI18n } from "../i18n";
@@ -15,6 +16,8 @@ import { useWs } from "../store/workspace";
 import { api } from "../lib/backend";
 import { toast } from "../store/toast";
 import { metaParams, PICK_ALL, type MetaPick } from "../lib/metaApply";
+import { splitMeta, type MetaPart } from "../lib/metaBlocks";
+import { MetaText } from "./MetaText";
 
 /** 그림 정보 — 우 패널. 고른 **한 장**의 메타데이터를 보여주고, 프롬프트로 되돌린다.
  *
@@ -388,6 +391,8 @@ export function ReproNote({ meta }: { meta: Parameters<typeof reproWarn>[0] }) {
 
 export function MetaBody({ m }: { m: ImageMeta }) {
   const t = useI18n((s) => s.t);
+  // ★블록 단위로 가른다 — 구조가 없거나 맞지 않으면 칸마다 한 덩어리다 (`lib/metaBlocks`)
+  const split = useMemo(() => splitMeta(m, m.env), [m]);
   return (
     <>
       {/* ★값보다 **먼저** — 이 그림이 그대로 안 나온다는 것을 알고 읽어야 한다 */}
@@ -402,8 +407,8 @@ export function MetaBody({ m }: { m: ImageMeta }) {
       </Grid>
       {(m.source || m.nai_model) && <Field k={t("gallery.fieldModel")} v={m.source || m.nai_model!} />}
 
-      <Text label={t("gallery.fieldPrompt")} body={m.prompt} mark="prompt" />
-      <Text label={t("gallery.fieldNegative")} body={m.negative} dim mark="negative" />
+      <Text label={t("gallery.fieldPrompt")} body={m.prompt} parts={split.prompt} mark="prompt" />
+      <Text label={t("gallery.fieldNegative")} body={m.negative} parts={split.negative} dim mark="negative" />
 
       {!!m.characters?.length && (
         <>
@@ -422,8 +427,15 @@ export function MetaBody({ m }: { m: ImageMeta }) {
                 wordBreak: "break-word",
               }}
             >
-              {c.prompt || "—"}
-              {c.negative && <div style={{ marginTop: 2, color: "var(--ink-faint)" }}>− {c.negative}</div>}
+              <MetaText text={c.prompt || "—"} parts={split.characters?.[i]?.prompt} />
+              {c.negative && (
+                <div style={{ display: "flex", gap: 4, marginTop: 2, color: "var(--ink-faint)" }}>
+                  <span>−</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <MetaText text={c.negative} parts={split.characters?.[i]?.negative} />
+                  </span>
+                </div>
+              )}
             </div>
           ))}
         </>
@@ -475,7 +487,7 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 /** 글 한 덩이 — ★**복사 단추가 딸린다** (사용자 지시 2026-08-25: *"갤러리의 메타데이터의
  *  각 프롬프트에 복사 버튼 추가"*). 프롬프트를 다른 데로 옮기려면 지금까지는 끌어 골라야
  *  했는데, 여러 줄이라 자주 어긋났다. */
-function Text({ label, body, dim, mark }: { label: string; body?: string; dim?: boolean; mark?: string }) {
+function Text({ label, body, parts, dim, mark }: { label: string; body?: string; parts?: MetaPart[]; dim?: boolean; mark?: string }) {
   const t = useI18n((s) => s.t);
   if (!body) return null;
   const copy = () => {
@@ -517,7 +529,7 @@ function Text({ label, body, dim, mark }: { label: string; body?: string; dim?: 
           wordBreak: "break-word",
         }}
       >
-        {body}
+        <MetaText text={body} parts={parts} />
       </div>
     </>
   );

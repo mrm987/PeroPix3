@@ -6,6 +6,8 @@ import { KIND_LABEL } from "../../lib/dropImport";
 import { toast } from "../../store/toast";
 import { Icon } from "../../components/Icon";
 import { useUi } from "../../store/ui";
+import { splitMeta, type MetaEnv, type MetaPart } from "../../lib/metaBlocks";
+import { MetaText } from "../MetaText";
 
 /** EXIF 리더 — **밖에서 가져온 그림의 설정을 읽는다** (v2 `보조 도구 › EXIF 리더`).
  *
@@ -50,6 +52,8 @@ type Meta = {
   comfy?: { model?: string; denoise?: number; nodes?: number };
   vibe?: { model?: string; strength?: string; info_extracted?: string };
   extra?: Record<string, string>;
+  /** 앱이 만든 그림이면 기록에서 찾은 구조 — 프롬프트를 블록 단위로 가른다 (`lib/metaBlocks`) */
+  env?: MetaEnv | null;
 };
 
 /** ★배지 이름은 `lib/dropImport` **하나**가 든다 — 드롭 가져오기 시트도 같은 배지를 단다.
@@ -213,7 +217,10 @@ export function ExifTool() {
         </div>
       )}
 
-      {meta && (
+      {meta && (() => {
+        // ★블록 단위로 가른다 — 구조가 없거나 맞지 않으면 칸마다 한 덩어리다
+        const split = splitMeta(meta, meta.env);
+        return (
         <div
           style={{
             flex: 1,
@@ -227,7 +234,7 @@ export function ExifTool() {
           <Col title={t("tools.exifPrompts")}>
             {/* ★구획을 나눠 보여 준다 (v2 index.html:25714-25752). 빈 것도 자리를 지킨다 —
                 「없다」는 것도 알아야 하는 정보다 */}
-            <Prompt label={t("tools.pBase")} value={meta.prompt} empty={t("tools.exifEmpty")} />
+            <Prompt label={t("tools.pBase")} value={meta.prompt} parts={split.prompt} empty={t("tools.exifEmpty")} />
             {/* ★★캐릭터는 **한 명씩** 칸을 나눈다 (사용자 지적 2026-09-28: 여럿일 때 복사가
                 제대로 안 된다). `---` 로 이어 붙인 한 칸이면 복사 한 번에 전원이 섞여 나와
                 캐릭터 칸 하나에 붙여 넣을 수가 없다. 네거티브는 그 캐릭터 바로 아래에 둔다. */}
@@ -236,9 +243,9 @@ export function ExifTool() {
                 const n = all.length > 1 ? ` ${i + 1}` : "";
                 return (
                   <Fragment key={i}>
-                    <Prompt label={t("tools.pChar") + n} value={c.prompt} empty={t("tools.exifEmpty")} />
+                    <Prompt label={t("tools.pChar") + n} value={c.prompt} parts={split.characters?.[i]?.prompt} empty={t("tools.exifEmpty")} />
                     {!!(c.negative || "").trim() && (
-                      <Prompt label={t("tools.pCharNeg") + n} value={c.negative} empty={t("tools.exifEmpty")} />
+                      <Prompt label={t("tools.pCharNeg") + n} value={c.negative} parts={split.characters?.[i]?.negative} empty={t("tools.exifEmpty")} />
                     )}
                   </Fragment>
                 );
@@ -247,7 +254,7 @@ export function ExifTool() {
               <Prompt label={t("tools.pChar")} value="" empty={t("tools.exifEmpty")} />
             )}
             {!!meta.slot_prompt && <Prompt label={t("tools.pScene")} value={meta.slot_prompt} empty={t("tools.exifEmpty")} />}
-            <Prompt label={t("tools.pNeg")} value={meta.negative} empty={t("tools.exifEmpty")} />
+            <Prompt label={t("tools.pNeg")} value={meta.negative} parts={split.negative} empty={t("tools.exifEmpty")} />
           </Col>
 
           <Col title={t("tools.exifSettings")}>
@@ -290,7 +297,8 @@ export function ExifTool() {
             )}
           </Col>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
@@ -353,7 +361,7 @@ function Col({ title, children }: { title: string; children: React.ReactNode }) 
  *    바뀌는 것 말고는 표가 없어서, 복사가 되는 자리인 줄 알 방법이 없었다.
  *  ★글자 누르기도 **그대로 남긴다** — 이미 그렇게 쓰던 사람이 있다. 창구가 둘이 아니라
  *    같은 일을 하는 **넓은 과녁과 또렷한 표지**다. */
-function Prompt({ label, value, empty }: { label: string; value?: string; empty: string }) {
+function Prompt({ label, value, parts, empty }: { label: string; value?: string; parts?: MetaPart[]; empty: string }) {
   const t = useI18n((s) => s.t);
   const has = !!(value || "").trim();
   const copy = () => has && void navigator.clipboard?.writeText(value || "").then(() => toast(label));
@@ -382,7 +390,7 @@ function Prompt({ label, value, empty }: { label: string; value?: string; empty:
           cursor: has ? "copy" : "default",
         }}
       >
-        {has ? value : empty}
+        {has ? <MetaText text={value || ""} parts={parts} /> : empty}
       </span>
     </div>
   );

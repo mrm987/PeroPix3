@@ -25,6 +25,8 @@ import { currentAccountId } from "../store/accounts";
 import { useWs, type Rec } from "../store/workspace";
 import { droppedOf, previewOf, usePreviews } from "../store/previews";
 import type { ImageMeta } from "../store/gallery";
+import { splitMeta, type MetaPart } from "../lib/metaBlocks";
+import { MetaText } from "./MetaText";
 import { sendToTagger } from "./tools/TaggerTool";
 import { FolderOpenButton } from "../components/FolderOpenButton";
 import { copyText, useWin } from "../lib/floatWin";
@@ -603,16 +605,20 @@ function PromptView({
   onClose: () => void;
 }) {
   const t = useI18n((s) => s.t);
-  const rows: { label: string; text: string; accent?: string }[] = [
-    { label: t("prompt.tabPrompt"), text: meta.prompt ?? "" },
+  // ★블록 단위로 가른다 — 구조가 없거나 맞지 않으면 칸마다 한 덩어리다 (`lib/metaBlocks`)
+  const split = splitMeta(meta, meta.env);
+  const rows: { label: string; text: string; parts?: MetaPart[]; accent?: string }[] = [
+    { label: t("prompt.tabPrompt"), text: meta.prompt ?? "", parts: split.prompt },
     {
       label: t("prompt.tabUc"),
       text: meta.negative ?? "",
+      parts: split.negative,
       accent: "var(--uc-c)",
     },
     ...(meta.characters ?? []).map((c, i) => ({
       label: t("cards.charN", { n: i + 1 }),
       text: c.prompt,
+      parts: split.characters?.[i]?.prompt,
     })),
   ];
   const all = rows.map((r) => `${r.label}\n${r.text}`).join("\n\n");
@@ -715,7 +721,7 @@ function PromptView({
                 color: "var(--ink-soft)",
               }}
             >
-              {r.text || t("prompt.empty")}
+              {r.text ? <MetaText text={r.text} parts={r.parts} /> : t("prompt.empty")}
             </pre>
           </div>
         ))}

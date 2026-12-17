@@ -1656,5 +1656,7 @@ export const ko: Dict = {
     fieldPrompt: "프롬프트",
     fieldNegative: "Undesired Content",
     fieldCharacters: "캐릭터",
+    /** 메타데이터를 블록 단위로 가를 때 씬 프롬프트 조각의 이름 (`lib/metaBlocks`) */
+    metaScene: "씬 · {name}",
   },
 };

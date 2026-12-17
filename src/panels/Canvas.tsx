@@ -401,7 +401,8 @@ function SceneActions({
       const fd = new FormData();
       fd.append("file", new Blob([bin], { type: `image/${un.preview.fmt}` }), "preview.png");
       const r = await api<{ meta: ImageMeta | null }>("/api/tools/meta-upload", { method: "POST", body: fd });
-      return r.meta;
+      // ★구조는 들고 있는 것을 얹는다 — 프롬프트 보기가 블록 단위로 가른다 (`lib/metaBlocks`)
+      return r.meta && { ...r.meta, env: (un.env as ImageMeta["env"]) ?? null };
     }
     return (
       await api<{ meta: ImageMeta | null }>(

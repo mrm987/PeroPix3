@@ -1594,5 +1594,6 @@ export const ja: Dict = {
     fieldPrompt: "プロンプト",
     fieldNegative: "Undesired Content",
     fieldCharacters: "キャラクター",
+    metaScene: "シーン · {name}",
   },
 };

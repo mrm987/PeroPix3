@@ -6,6 +6,7 @@ import { loadTags } from "../lib/tagData";
 import { isArtist, normTag, tallyTags, type IndexEntry, type TagHit } from "../lib/tagSearch";
 import { useUi } from "./ui";
 import { previewName, previewOf } from "./previews";
+import type { MetaEnv } from "../lib/metaBlocks";
 
 /** 갤러리 — 워크스페이스에 쌓인 그림을 훑어 본다.
  *
@@ -64,6 +65,9 @@ export type ImageMeta = {
   /** 어떤 요청이었나 — `Img2ImgRequest` · `NativeInfillingRequest` (`lib/reproWarn` 이 읽는다) */
   request_type?: string;
   raw?: Record<string, unknown>;
+  /** ★그림 파일이 아니라 **기록에서 찾은** 그 그림의 화면 구조 (`backend/server.py` 의 `_with_env`).
+   *  프롬프트를 블록 단위로 가르는 데만 쓴다 (`lib/metaBlocks`). 앱 밖의 그림·기록이 없는 그림에는 없다 */
+  env?: MetaEnv | null;
 };
 
 /** 폴더 전체를 뜻하는 값. `null` 은 "아직 안 정함"과 구분이 안 돼 쓰지 않는다. */
