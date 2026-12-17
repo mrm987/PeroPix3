@@ -30,6 +30,7 @@ import { MetaText } from "./MetaText";
 import { sendToTagger } from "./tools/TaggerTool";
 import { FolderOpenButton } from "../components/FolderOpenButton";
 import { copyText, useWin } from "../lib/floatWin";
+import { applySeed } from "../lib/applySeed";
 
 /** 크게 본 그림 **아래에 붙는 한 줄** — "이 장으로 무엇을 할까" (페로픽스파이 `result-meta` 이식).
  *
@@ -534,11 +535,7 @@ export function ImageActions({
                    *동작*이 아니라 **강조가 계속 남는 것**이었다 (지금 시드와 같아지면 눌린
                    상태처럼 보였다). 강조를 커서 올린 동안만으로 고친 뒤라 둘 다 해도 된다.
                  ★**시드 규칙(고정/랜덤)은 건드리지 않는다** — 사용자가 고른 것이다. */
-              onClick={() => {
-                useGen.getState().set("seed", Number(seed));
-                void copyText(String(seed));
-                toast(t("act.seedApplied", { n: seed }));
-              }}
+              onClick={() => applySeed(Number(seed))}
               onPointerEnter={() => setSeedHot(true)}
               onPointerLeave={() => setSeedHot(false)}
               style={{

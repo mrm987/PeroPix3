@@ -27,6 +27,7 @@ import { columnsOf } from "../lib/sceneLines";
 import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
+import { applySeed } from "../lib/applySeed";
 import { cardWOfCols, defaultShown, oldestFirst, passTake, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
@@ -1272,7 +1273,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
               </button>
             )}
           </div>
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--ink-faint)", visibility: (rec?.seed ?? waitSeed) !== undefined ? undefined : "hidden" }}>seed {rec?.seed ?? waitSeed ?? 0}</span>
+          <ReviewSeed seed={rec?.seed ?? waitSeed} />
         </div>
       )}
 
@@ -1331,6 +1332,35 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** 그림 아래의 시드 — 누르면 지금 시드로 넣고 복사한다 (그림 아래 버튼 줄의 시드와 같다, `applySeed`).
+ *  ★모르는 시드(서버가 뽑을 대기 칸)는 자리만 잡고 안 보인다. 안 보이는 것은 눌리지도 않는다 */
+function ReviewSeed({ seed }: { seed: number | undefined }) {
+  const [hot, setHot] = useState(false);
+  return (
+    <button
+      data-review-seed
+      onClick={() => seed !== undefined && applySeed(seed)}
+      onPointerEnter={() => setHot(true)}
+      onPointerLeave={() => setHot(false)}
+      style={{
+        alignSelf: "flex-start",
+        border: "none",
+        background: "none",
+        padding: 0,
+        fontFamily: "var(--font-mono)",
+        fontSize: 10,
+        textAlign: "left",
+        cursor: "pointer",
+        textDecoration: hot ? "underline" : undefined,
+        color: hot ? "var(--accent-ink)" : "var(--ink-faint)",
+        visibility: seed !== undefined ? undefined : "hidden",
+      }}
+    >
+      seed {seed ?? 0}
+    </button>
   );
 }
 
