@@ -1377,13 +1377,12 @@ defineAction({
     const s = useImageInput.getState();
     if (s.vibes.length >= MAX_VIBES)
       return err("blocked", `바이브는 ${MAX_VIBES}장까지입니다.`, { retry: "never" });
-    s.addVibe(got.data, got.name);
+    s.addVibeOn(got.data, got.name);
     const at = useImageInput.getState().vibes.length - 1;
     const patch: Record<string, unknown> = {};
     if (typeof a.strength === "number") patch.strength = Math.min(1, Math.max(0, a.strength));
     if (typeof a.info_extracted === "number") patch.info_extracted = Math.min(1, Math.max(0.01, a.info_extracted));
     if (Object.keys(patch).length) s.patchVibe(at, patch as never);
-    s.setVibeOn(true);
     // ★구워 둔 인코딩이 있으면 그대로 쓴다 — 돈이 안 나간다
     await useImageInput.getState().syncVibeCache();
     return {

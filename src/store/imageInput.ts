@@ -97,6 +97,9 @@ type S = {
   setVibeOn: (v: boolean) => void;
   setNormalizeVibe: (v: boolean) => void;
   addVibe: (image: string, name: string) => void;
+  /** 한 장을 넣으면서 묶음을 켠다 (끌어 놓기 · 바이브 파일 · 캐시 · 조수). ★★묶음이 꺼져 있었으면 담아 둔 것은 **끈 채로** 둔다 —
+   *  생성 버튼 옆의 빼기는 묶음만 끄고 그림은 남기므로, 그냥 켜면 뺀 바이브가 새 그림과 함께 다시 실렸다 (`addRefOn` 과 같다, 사용자 결정 2026-12-18) */
+  addVibeOn: (image: string, name: string) => void;
   patchVibe: (i: number, p: Partial<Vibe>) => void;
   removeVibe: (i: number) => void;
   /** 목록을 통째로 갈아 끼운다 (그림 메타데이터에서 되살릴 때) */
@@ -213,6 +216,12 @@ export function makeImageInput(
   /** 캐시 조회 회차. 늦게 온 답이 새 목록을 덮지 않게 한다 */
   let syncSeq = 0;
   return create<S>((set, get) => {
+  /** 새 바이브 한 장 — ★기본값은 **모델마다 다르다** (`lib/vibeDefaults.ts` — 공홈 `rp()`).
+   *  1.0 으로 박아 두면 우리 기본 모델(V4.5 Full)에서 공홈과 다른 인코딩이 구워진다. */
+  const freshVibe = (image: string, name: string): Vibe => {
+    const d = vibeDefaults(modelOf());
+    return { image, name, info_extracted: d.infoExtracted, strength: d.strength };
+  };
   /** ★크기는 **여기서 한 번만** 잰다. 사각형·최종 해상도·자동 켜기가 전부 이 값을 본다.
    *  부르는 쪽마다 따로 재게 하면 어느 값이 진짜인지 갈린다. */
   const measure = (image: string) => {
@@ -233,19 +242,15 @@ export function makeImageInput(
   // ★바이브와 레퍼런스는 **동시에 못 쓴다** (NAI 제약, v2 index.html:18366). 켜면 다른 쪽을 끈다
   setVibeOn: (v) => set(v ? { vibeOn: true, refOn: false } : { vibeOn: false }),
   addVibe: (image, name) =>
+    set((s) => (s.vibes.length >= MAX_VIBES ? s : { vibes: [...s.vibes, freshVibe(image, name)] })),
+  addVibeOn: (image, name) =>
     set((s) =>
       s.vibes.length >= MAX_VIBES
         ? s
         : {
-            // ★기본값은 **모델마다 다르다** (`lib/vibeDefaults.ts` — 공홈 `rp()`).
-            //   1.0 으로 박아 두면 우리 기본 모델(V4.5 Full)에서 공홈과 다른 인코딩이 구워진다.
-            vibes: [
-              ...s.vibes,
-              (() => {
-                const d = vibeDefaults(modelOf());
-                return { image, name, info_extracted: d.infoExtracted, strength: d.strength };
-              })(),
-            ],
+            vibes: [...(s.vibeOn ? s.vibes : s.vibes.map((x) => ({ ...x, on: false }))), { ...freshVibe(image, name), on: true }],
+            vibeOn: true,
+            refOn: false,
           },
     ),
   patchVibe: (i, p) =>
@@ -518,8 +523,7 @@ export function pushVibe(v: Vibe, store: ImageInputStore = useImageInput): boole
   const s = store.getState();
   if (s.vibes.length >= MAX_VIBES) return false;
   // ★Vibe 와 Precise Reference 는 함께 못 쓴다 — 켜면 다른 쪽이 꺼진다 (v2 와 같다)
-  s.setVibeOn(true);
-  s.addVibe(v.image, v.name);
+  s.addVibeOn(v.image, v.name);
   const i = store.getState().vibes.length - 1;
   s.patchVibe(i, {
     strength: v.strength,
