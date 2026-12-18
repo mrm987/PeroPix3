@@ -259,6 +259,11 @@ export type Spec = {
    *  ★`zoom` 은 **원본 해상도 대비 배율**이다 (`1` = 100%). 「꽉차게」일 때는 안 쓰이지만,
    *    껐다 켰을 때 그 값으로 돌아가도록 **지워지지 않고 남는다**. */
   preview?: { fit: boolean; zoom: number };
+  /** ★★생성 화면을 **검수**로 쓰나 (사용자 결정 2026-12-14, 시안 `docs/review-mode-mockup.html`).
+   *  켜면 큰 그림과 씬이 빠지고 씬마다 카드 한 장인 격자가 가운데를 채운다 (`panels/ReviewGrid`). 생성 버튼은 다시인
+   *  씬과 빈 씬만 뽑는다 (`lib/review` 의 `reviewPlan`). 화면이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (`reviewOn`).
+   *  ★★**워크스페이스마다 따로다** (사용자 지시 2026-12-18: 앱 전체에 하나였다). 없으면 일반이다 */
+  review?: boolean;
   sceneGroups: SceneGroup[];
   activeSceneGroup: string;
   /** 이 워크스페이스의 묶음 층. 옛 워크스페이스에는 없다 (`migrate` 가 만든다).
@@ -391,6 +396,8 @@ type S = {
   stashInputs: (tabId: string, inputs: SavedInputs | undefined) => void;
   /** 큰 그림 보기 설정을 고친다 (워크스페이스에 남는다) */
   setPreview: (patch: Partial<NonNullable<Spec["preview"]>>) => void;
+  /** 일반 · 검수를 바꾼다 (워크스페이스에 남는다, `Spec.review`) */
+  setReview: (v: boolean) => void;
   /** 셀은 이름만(빈 태그) 또는 이름+태그로 준다 — 포즈세트 카드가 후자다 */
   addSceneGroup: (name: string, cells: (string | { name: string; tags?: string; blocks?: Block[] })[]) => void;
   /** 씬 자리가 바뀌면 **파일 이름의 씬 번호도 따라간다** (사용자 지시 2026-08-24).
@@ -1947,6 +1954,13 @@ export const useWs = create<S>((set, get) => ({
     // ★기본값은 「꽉차게 · 100%」다 (`Spec.preview` 주석). 없던 워크스페이스도 여기서 갖춰진다
     const cur = spec.preview ?? { fit: true, zoom: 1 };
     set({ spec: { ...spec, preview: { ...cur, ...patch } } });
+    queueSave(get);
+  },
+
+  setReview(v) {
+    const spec = get().spec;
+    if (!spec || !!spec.review === v) return;
+    set({ spec: { ...spec, review: v || undefined } });
     queueSave(get);
   },
 

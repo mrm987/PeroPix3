@@ -120,7 +120,7 @@ function glideTo(box: HTMLElement, el: HTMLElement, done: () => void) {
 /** 「일반 | 검수」 전환 — 큰 그림 자리의 왼쪽 위(`overlay`)와 검수의 필터 줄 맨 앞에 선다 */
 export function ReviewSwitch({ overlay }: { overlay?: boolean }) {
   const t = useI18n((s) => s.t);
-  const on = useUi((u) => u.review);
+  const on = useWs((s) => !!s.spec?.review);
   const seg = (v: boolean, label: string) => (
     <button
       data-review-switch={v ? "review" : "normal"}
@@ -128,7 +128,7 @@ export function ReviewSwitch({ overlay }: { overlay?: boolean }) {
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        if (on !== v) useUi.getState().setReview(v);
+        if (on !== v) useWs.getState().setReview(v);
       }}
       style={{
         padding: "4px 11px",

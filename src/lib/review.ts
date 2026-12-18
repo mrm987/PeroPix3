@@ -11,7 +11,6 @@ import { noteAway } from "./reviewAway";
 import { newestFirst, type Rec } from "./takes";
 import { usePreviews, withPreviews } from "../store/previews";
 import { useReview } from "../store/review";
-import { useUi } from "../store/ui";
 import { allCells, allScenes, takesOfScene, useWs, type Judge, type SceneGroup, type Slot } from "../store/workspace";
 
 type Group = Extract<SceneGroup, { kind: "sceneGroup" }>;
@@ -22,10 +21,10 @@ export type SceneState = "empty" | "un" | "redo" | "ok";
 /** ★검수가 지금 켜져 있나 — 큰 그림이나 씬을 앱 밖 창으로 분리해 두면 꺼진다 (검수는 둘을 한 격자로 바꾸는 보기다) */
 export const reviewOn = (): boolean => {
   const live = useFloat.getState().live;
-  return useUi.getState().review && !live.preview && !live.scene;
+  return !!useWs.getState().spec?.review && !live.preview && !live.scene;
 };
 export const useReviewOn = (): boolean => {
-  const on = useUi((s) => s.review);
+  const on = useWs((s) => !!s.spec?.review);
   const split = useFloat((s) => !!s.live.preview || !!s.live.scene);
   return on && !split;
 };
