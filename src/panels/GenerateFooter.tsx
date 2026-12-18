@@ -10,8 +10,7 @@ import { useQueue } from "../store/queue";
 import { allScenes, useWs } from "../store/workspace";
 import { useImageInput } from "../store/imageInput";
 import { ImageInputBadge, InputFrame } from "./ImageInputPanel";
-import { isGenerateKey, useUi } from "../store/ui";
-import { onEveryWindow, queryAnyWindow } from "../lib/floatWin";
+import { useUi } from "../store/ui";
 import { toast } from "../store/toast";
 import { MAX_PER_IMAGE } from "../lib/anlas";
 import { costNow, countNow } from "../lib/costNow";
@@ -189,30 +188,9 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
     void generateAll();
   };
 
-  /** ★`Ctrl+Enter` 로 생성 (v2 `index.html:18459`).
-   *
-   *  ★버튼과 **같은 자리**에 매단다 — 버튼이 하는 일과 잠기는 조건이 하나여야 둘이 안 갈린다.
-   *    이 컴포넌트는 생성 모드에서만 뜨므로(App 의 `leftFooter`) 갤러리·검열에서는 안 먹는다.
-   *  ★창(모달)이 떠 있으면 넘긴다 — 그 안의 Enter 는 그 창 것이다 (v2 도 카드 편집기를 뺐다).
-   *  ★입력칸은 **막지 않는다.** 프롬프트를 치다가 그대로 누르는 것이 이 단축키의 쓰임이다
-   *    (평범한 Enter 와 달리 수식키가 붙어 글자 입력과 부딪히지 않는다). */
-  useEffect(() => {
-    // ★펼친 푸터와 접힌 레일은 **둘 중 하나만** 뜬다 (`Shell` 의 `leftCollapsed` 갈래) —
-    //   그래서 접어 둔 채로도 단축키가 살아 있고, 두 번 걸리지도 않는다.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.repeat) return;
-      if (!isGenerateKey(e)) return;
-      // ★마스크 편집기는 **빼지 않는다** — 인페인트도 이 버튼이 만들므로(2026-08-19),
-      //   칠하다가 그대로 눌러 생성하는 것이 이 단축키의 쓰임이다
-      if (queryAnyWindow("[data-enhance], [data-settings], [data-ask], [data-prompt-view]"))
-        return;
-      if (off) return;
-      e.preventDefault();
-      fire();
-    };
-    return onEveryWindow("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [off, perSlot, noToken, generateAll]);
+  /* ★★생성 단축키(Ctrl+Enter)는 두지 않는다 (사용자 결정 2026-12-18). 글 상자에서 자동완성 목록이 떠 있을 때
+     누르면 목록이 Enter 를 가져가 글이 확정되지 않은 채 고치기 전 프롬프트로 생성됐다 (커뮤니티 제보).
+     생성은 버튼으로만 한다 */
 
   /** 상태 문구 — v2 `statusText` (`index.html:16121-16125, 16464-16471`).
    *  ★돌 때는 진행 숫자, 끝나면 성패를 말한다. 「준비」는 줄 자체가 사라지는 것으로 대신한다. */
@@ -237,29 +215,28 @@ export function GenerateFooter({ compact = false }: { compact?: boolean }) {
   /** 비용의 색. 강조색 버튼 위에서는 밝은 테마의 `--warn` 이 묻혀 `--warn-on` 을 쓴다 */
   const costColor = off || firing ? "var(--warn)" : "var(--warn-on)";
 
+  /** 생성 버튼의 툴팁. ★펼쳐 놓았을 때는 버튼에 「생성」이 적혀 있어 막힌 이유가 없으면 안 단다 */
+  const genTip = noScenes
+    ? "gen.noScenes"
+    : allLocked
+      ? "gen.allLocked"
+      : reviewNothing
+        ? "gen.reviewNothing"
+        : blocked
+          ? "gen.overLimit"
+          : noToken
+            ? "gen.needToken"
+            : compact
+              ? "canvas.generate"
+              : null;
+
   const genBtn = (
     <button
       data-generate="all"
       data-gen-blocked={blocked ? "" : undefined}
       onClick={fire}
       disabled={off}
-      /* ★펼쳐 놓았을 때는 **단축키를 알려 준다** — 있는 줄 모르면 없는 것과 같다 */
-      data-tip={t(
-        noScenes
-          ? "gen.noScenes"
-          : allLocked
-            ? "gen.allLocked"
-            : reviewNothing
-              ? "gen.reviewNothing"
-              : blocked
-              ? "gen.overLimit"
-              : noToken
-                ? "gen.needToken"
-                : compact
-                    ? "canvas.generate"
-                    : "canvas.generateShortcut",
-        { a: MAX_PER_IMAGE },
-      )}
+      data-tip={genTip ? t(genTip, { a: MAX_PER_IMAGE }) : undefined}
       style={{
         // ★막 누른 동안은 **가라앉은 액센트** — 「못 누름(회색)」과 다르게 보여야 한다
         background: firing ? "var(--accent-bg)" : off ? "var(--panel)" : "var(--accent)",

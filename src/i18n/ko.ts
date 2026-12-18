@@ -655,7 +655,6 @@ export const ko: Dict = {
     generate: "생성",
     generateI2i: "i2i 생성",
     generateInpaint: "인페인트 생성",
-    generateShortcut: "생성 (Ctrl+Enter)",
     generating: "생성 중…",
     generateAll: "전체 생성 ({n}셀)",
     generateCell: "이 셀만 생성",

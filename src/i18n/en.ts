@@ -635,7 +635,6 @@ export const en = {
     generate: "Generate",
     generateI2i: "Generate i2i",
     generateInpaint: "Generate inpaint",
-    generateShortcut: "Generate (Ctrl+Enter)",
     generating: "Generating…",
     generateAll: "Generate all ({n} cells)",
     generateCell: "Generate this cell",

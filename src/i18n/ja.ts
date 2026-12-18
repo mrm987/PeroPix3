@@ -632,7 +632,6 @@ export const ja: Dict = {
     generate: "生成",
     generateI2i: "i2i 生成",
     generateInpaint: "インペイント生成",
-    generateShortcut: "生成 (Ctrl+Enter)",
     generating: "生成中…",
     generateAll: "一括生成（{n} セル）",
     generateCell: "このセルだけ生成",
