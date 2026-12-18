@@ -450,17 +450,25 @@ export function toggleGroupCapped(id: string) {
   if (cut) toast(t("gen.charLimitHit", { max: charLimit() }), "warn");
 }
 
-/** ★상한이 **줄어드는 순간**(모델 전환)에 넘은 것을 뒤에서부터 끈다.
+/** ★상한을 넘은 것을 뒤에서부터 끈다 — 상한이 **줄어드는 순간**(모델 전환 · 순차 생성 끄기)과
+ *  **캐릭터 목록이 바뀔 때마다**(`watchTabParams` 의 `usePrompt.subscribe`) 부른다.
  *  넘은 상태 자체를 두지 않으므로 「초과분은 무시됩니다」 같은 경고가 필요 없다. */
+let clamping = false;
 export function clampCharsToModel() {
   // ★순차 모드에서는 넘을 일이 없다 (한 장에 한 명) — 모델을 바꿔도 끄지 않는다
-  if (!capped()) return 0;
+  // ★끄는 동안 목록 구독이 다시 부른다 — 안에서 또 끄면 아래 차례가 이미 꺼진 것을 도로 켠다
+  if (!capped() || clamping) return 0;
   const limit = charLimit();
   const over = usePrompt.getState().chars.filter((c) => c.on).slice(limit);
   if (!over.length) return 0;
   // ★`setState` 로 직접 갈아 끼우지 말 것 — 스토어 액션을 거쳐야 **저장이 예약된다**
   //   (`prompt.ts` 의 `onEdit`). 직접 쓰면 화면만 바뀌고 워크스페이스에는 안 남는다.
-  for (const c of over) usePrompt.getState().toggleChar(c.id);
+  clamping = true;
+  try {
+    for (const c of over) usePrompt.getState().toggleChar(c.id);
+  } finally {
+    clamping = false;
+  }
   toast(t("gen.charLimitClamped", { max: limit, n: over.length }), "warn");
   return over.length;
 }
@@ -519,6 +527,13 @@ function watchTabParams() {
     if (id) useWs.getState().stashGen(id, useGen.getState().params);
   });
 
+  /* ★★**어느 경로로 캐릭터가 들어와도 상한을 넘은 채로 두지 않는다** (사용자 결정 2026-12-18).
+     켜는 자리(`toggleCharCapped` · 카드 꽂기 · 「+ 캐릭터」)는 막지만, 프롬프트를 통째로 싣는 자리(설정 가져오기의 「뒤에 잇기」 ·
+     탭 전환 · 되돌리기)와 플러그인 · 바깥 에이전트는 상한을 안 보고 켰다. 그러면 서버가 뒤쪽 캐릭터를 말없이 뺐다 (`nai.py` 의 자르기) */
+  usePrompt.subscribe((s, prev) => {
+    if (s.chars !== prev.chars) clampCharsToModel();
+  });
+
   /* ★이미지 입력은 **바뀔 때마다 지금 탭에** 적는다 (생성 옵션과 같은 규칙, 아래 `useGen.subscribe` 의 ★★주) */
   useImageInput.subscribe((s, prev) => {
     if (SNAP_KEYS.every((k) => s[k] === prev[k])) return;
@@ -562,8 +577,10 @@ function watchTabParams() {
 
 useGen.subscribe((s, prev) => {
   if (s.params === prev.params) return;
-  // ★모델이 바뀌면 상한도 바뀐다 — 줄어든 쪽이면 그 자리에서 초과분을 끈다
-  if (s.params.model !== prev.params.model) clampCharsToModel();
+  // ★모델이 바뀌면 상한도 바뀐다 — 줄어든 쪽이면 초과분을 끈다.
+  //   ★★지금 하던 일이 끝난 뒤에 센다 (`queueMicrotask`). 탭을 옮기면 모델이 **새 탭의 프롬프트를 싣기 전에** 바뀌어,
+  //     그 자리에서 세면 떠나는 탭의 캐릭터를 끄고 엉뚱한 알림을 띄웠다 (새 탭은 실은 뒤에 목록 구독이 센다)
+  if (s.params.model !== prev.params.model) queueMicrotask(() => void clampCharsToModel());
   /* ★★**바뀔 때마다 지금 탭에도 담는다** (사용자 지시 2026-08-31).
      예전에는 **탭을 떠날 때만** 담았다. 그래서 탭 하나로만 쓰는 사용자는 담기는 순간이
      아예 없었고, 앱을 껐다 켜면 부팅이 `tab.gen`(마지막으로 떠났을 때의 값)으로

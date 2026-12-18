@@ -112,6 +112,9 @@ type S = {
 
   setRefOn: (v: boolean) => void;
   addRef: (r: PreciseRef) => void;
+  /** 한 장을 넣으면서 묶음을 켠다 (끌어 놓기 · 가져오기 · 조수). ★★묶음이 꺼져 있었으면 담아 둔 것은 **끈 채로** 둔다 —
+   *  생성 버튼 옆의 빼기는 묶음만 끄고 그림은 남기므로, 그냥 켜면 뺀 레퍼런스가 새 그림과 함께 다시 실렸다 (사용자 결정 2026-12-18) */
+  addRefOn: (r: PreciseRef) => void;
   patchRef: (i: number, p: Partial<PreciseRef>) => void;
   removeRef: (i: number) => void;
 
@@ -329,6 +332,12 @@ export function makeImageInput(
 
   setRefOn: (v) => set(v ? { refOn: true, vibeOn: false } : { refOn: false }),
   addRef: (r) => set((s) => ({ refs: [...s.refs, r] })),
+  addRefOn: (r) =>
+    set((s) => ({
+      refs: [...(s.refOn ? s.refs : s.refs.map((x) => ({ ...x, on: false }))), { ...r, on: true }],
+      refOn: true,
+      vibeOn: false,
+    })),
   patchRef: (i, p) => set((s) => ({ refs: s.refs.map((r, k) => (k === i ? { ...r, ...p } : r)) })),
   removeRef: (i) => set((s) => ({ refs: s.refs.filter((_, k) => k !== i) })),
 

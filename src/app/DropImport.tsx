@@ -215,8 +215,7 @@ function Sheet({
     if (!m?.data || busy) return;
     setBusy(true);
     try {
-      useImageInput.getState().setRefOn(true);
-      useImageInput.getState().addRef({
+      useImageInput.getState().addRefOn({
         // ★원본 그대로 넣는다. 모델에 맞게 다듬는 것은 서버다 (`PreciseRef.image`)
         image: m.data,
         name,

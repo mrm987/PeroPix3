@@ -143,8 +143,7 @@ export function ImageInputPanel({
   const dropRef = async (img: DragImage, unsaved: boolean) => {
     try {
       const g = await dragged(img, unsaved);
-      s.setRefOn(true);
-      s.addRef({ image: g.data, name: g.name, mode: "character&style", strength: 1, fidelity: 1 });
+      s.addRefOn({ image: g.data, name: g.name, mode: "character&style", strength: 1, fidelity: 1 });
     } catch (e) {
       toast(String(e), "warn");
     }

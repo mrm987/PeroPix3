@@ -1010,6 +1010,10 @@ defineAction({
   },
 });
 
+/** 자리가 없어 꺼진 채로 만든 캐릭터를 조수에게 알리는 꼬리말 — 켜려면 다른 캐릭터를 끄거나 순차 생성을 켜야 한다 */
+const offNote = (on: boolean) =>
+  on ? "" : ` — 지금 모델은 한 장에 ${charLimit()}명까지라 꺼진 채로 만듦 (켜려면 다른 캐릭터를 끄거나 순차 생성을 켠다)`;
+
 defineAction({
   id: "add_character",
   title: "캐릭터 카드를 만듭니다",
@@ -1028,11 +1032,12 @@ defineAction({
     const o = openAddress(a);
     if ("error" in o) return o;
     const name = String(a.name ?? "").trim();
-    const id = usePrompt.getState().addChar(name ? { name } : {});
+    // ★자리가 없으면 **꺼진 채로** 만든다 (카드 꽂기 · 「+ 캐릭터」와 같다)
+    const id = usePrompt.getState().addChar({ ...(name ? { name } : {}), on: canEnableChar() });
     const ch = usePrompt.getState().chars.find((c) => c.id === id);
     if (!ch) return err("blocked", "캐릭터 카드를 만들지 못했습니다.", { retry: "never" });
     return {
-      ok: true, character: ch.id, did: `${o.where}에 캐릭터 카드 「${ch.name}」 를 만듦`,
+      ok: true, character: ch.id, did: `${o.where}에 캐릭터 카드 「${ch.name}」 를 만듦${offNote(ch.on)}`,
       at: promptAt(o.set, ch.name),
       before: { sceneGroup: o.set.id, created: ch.id },
     };
@@ -1070,7 +1075,7 @@ defineAction({
     let created = "";
     let id: string;
     if ("none" in f) {
-      created = usePrompt.getState().addChar({ name: key });
+      created = usePrompt.getState().addChar({ name: key, on: canEnableChar() });
       id = created;
     } else id = f.hit.id;
     const field = String(a.part ?? "prompt") === "uc" ? ("uc" as const) : ("prompt" as const);
@@ -1086,7 +1091,7 @@ defineAction({
     return {
       ok: true, character: ch.id, label: e.label, at: promptAt(o.set, ch.name, e.label),
       did: created
-        ? `${o.where}에 캐릭터 카드 「${ch.name}」 를 만들고 「${e.label}」 을 ${editVerb(e)}`
+        ? `${o.where}에 캐릭터 카드 「${ch.name}」 를 만들고 「${e.label}」 을 ${editVerb(e)}${offNote(ch.on)}`
         : `${o.where}의 ${what}에 「${e.label}」 을 ${editVerb(e)}`,
       before: created
         ? { sceneGroup: o.set.id, created }
@@ -1414,14 +1419,13 @@ defineAction({
     const modes: RefMode[] = ["character&style", "character&style_anyoutfit", "character", "character_mainoutfit", "style", "costume"];
     const mode = modes.includes(String(a.mode ?? "") as RefMode) ? (String(a.mode) as RefMode) : "character&style";
     const s = useImageInput.getState();
-    s.addRef({
+    s.addRefOn({
       image: got.data,
       name: got.name,
       mode,
       strength: typeof a.strength === "number" ? a.strength : 1,
       fidelity: typeof a.fidelity === "number" ? Math.min(1, Math.max(0, a.fidelity)) : 1,
     });
-    s.setRefOn(true);
     const at = useImageInput.getState().refs.length;
     return {
       ok: true, did: `Precise Reference 에 「${got.name}」 을 더함 (${mode})`, index: at, image: got.from,
