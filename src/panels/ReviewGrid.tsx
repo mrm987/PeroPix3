@@ -235,13 +235,12 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   /** 씬 카드 필터 — 그 카드가 없어졌으면 전체 */
   const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
   const vsecs = fcard ? secs.filter((s) => s.card.id === fcard) : secs;
-  /** ★★통과 접기 — 통과한 씬을 격자에서 뺀다. 다시 뽑을 씬만 보려고 (사용자 지시 2026-12-18).
-   *  ★고른 씬 · 프롬프트를 고치는 씬은 통과해도 남는다. 누르자마자 카드가 사라지면 보던 자리가 밀린다 — 다른 씬으로 옮기면 접힌다 */
+  /** ★★통과 접기 — 통과한 씬은 머리줄만 남기고 접는다. 다시 뽑을 씬만 보려고 (사용자 지시 2026-12-18: 격자에서 빼지 말고 접은 것처럼).
+   *  ★고른 씬 · 프롬프트를 고치는 씬은 통과해도 펼친 채다. 누르면 펼쳐지고, 다른 씬으로 옮기면 다시 접힌다 (`Tile` 의 `collapsed`) */
   const foldOk = useUi((u) => u.reviewFoldOk);
   const hideOk = (it: Item) => foldOk && it.cell.id !== focusCell && it.cell.id !== editing && st(it) === "ok";
-  const visOf = (sec: Sec) => (foldOk ? sec.items.filter((it) => !hideOk(it)) : sec.items);
-  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 (통과 접기로 빠진 씬도 건너뛴다) */
-  const nav = vsecs.filter((s) => !s.card.folded).flatMap(visOf);
+  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 (통과 접기로 접힌 씬도 건너뛴다) */
+  const nav = vsecs.filter((s) => !s.card.folded).flatMap((s) => s.items.filter((it) => !hideOk(it)));
   const lbList = nav.flatMap((it) => it.files.map((f) => ({ it, f })));
   const unCount = items.filter((it) => st(it) === "un").length;
   const selIt = items.find((it) => it.cell.id === focusCell);
@@ -563,20 +562,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     return () => win.removeEventListener("wheel", onWheel);
   }, [win]);
 
-  /** ★끌어 놓은 자리는 **보이는 씬**의 틈 번호다 (`useLaneReorder` 가 그려진 카드로 센다). 통과 접기로 빠진 씬이 있으면 카드 전체의 자리로 옮긴다 —
-   *  보이는 씬의 앞, 끝이면 마지막으로 보이는 씬의 뒤 */
-  const realIndex = (cardId: string, index: number): number => {
-    const sec = secs.find((x) => x.card.id === cardId);
-    if (!sec || index < 0) return index;
-    const vis = visOf(sec);
-    if (vis.length === sec.items.length) return index;
-    if (!vis.length) return -1;
-    return index < vis.length ? vis[index].index : vis[vis.length - 1].index + 1;
-  };
   const lane = useLaneReorder({
     scrollRef,
     grid: true,
-    onMoveScene: (cellId, cardId, index) => g && useWs.getState().moveScene(g.id, cellId, cardId, realIndex(cardId, index)),
+    onMoveScene: (cellId, cardId, index) => g && useWs.getState().moveScene(g.id, cellId, cardId, index),
     onMoveCard: (cardId, index) => g && useWs.getState().moveCard(g.id, cardId, index),
   });
   const dragCard = lane.drag?.kind === "card" && g ? g.cards.find((k) => k.id === lane.drag!.id) : null;
@@ -821,7 +810,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
                 <DropLine on={lane.drop?.kind === "card" && lane.drop.index === ci} />
                 <Section
                   sec={sec}
-                  items={visOf(sec)}
+                  foldOk={foldOk}
                   groupId={g.id}
                   chars={chars}
                   ratio={ratio}
@@ -928,8 +917,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
 
 type SecProps = {
   sec: Sec;
-  /** 격자에 그릴 씬 — 통과 접기로 빠진 씬을 뺀 것 (배너의 통과 수는 `sec.items` 전부로 센다) */
-  items: Item[];
+  /** 통과 접기 (`useUi.reviewFoldOk`) — 켜져 있으면 통과한 씬은 머리줄만 보인다 */
+  foldOk: boolean;
   groupId: string;
   chars: { name: string }[];
   ratio: number;
@@ -981,15 +970,16 @@ function Section(p: SecProps) {
     const el = gridRef.current;
     if (!el) return;
     const measure = () => {
-      const hs = [...el.querySelectorAll<HTMLElement>("[data-review-card]")]
-        .filter((x) => x.dataset.reviewCard !== p.editing)
-        .map((x) => x.offsetHeight);
+      const tiles = [...el.querySelectorAll<HTMLElement>("[data-review-card]")].filter((x) => x.dataset.reviewCard !== p.editing);
+      // ★접힌 씬(머리줄만)은 재지 않는다 — 다 접혔을 때만 그 높이에 맞춘다
+      const open = tiles.filter((x) => x.dataset.reviewCollapsed === undefined);
+      const hs = (open.length ? open : tiles).map((x) => x.offsetHeight);
       setMinH(hs.length ? Math.min(...hs) : 0);
     };
     measure();
     const ro = observeSize(el, measure);
     return () => ro.disconnect();
-  }, [folded, p.items.length, p.editing, p.cardW]);
+  }, [folded, p.sec.items.length, p.editing, p.cardW]);
 
   return (
     <div data-scene-card={card.id}>
@@ -1052,15 +1042,9 @@ function Section(p: SecProps) {
           <CardBannerButtons card={card} groupId={p.groupId} chars={p.chars} rename={rename} onPatch={onPatch} />
         </div>
       </div>
-      {/* ★통과 접기로 씬이 다 빠졌으면 격자 대신 한 줄 — 빈 「씬 추가」 칸만 크게 남지 않게 */}
-      {!folded && !p.items.length && p.sec.items.length > 0 && (
-        <div data-review-folded-ok={card.id} style={{ padding: "6px 10px", border: "1px dashed var(--line)", borderRadius: 7, fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
-          {t("review.foldedOk", { n: p.sec.items.length })}
-        </div>
-      )}
-      {!folded && (p.items.length > 0 || !p.sec.items.length) && (
+      {!folded && (
         <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(min(${p.cardW}px, 100%), 1fr))`, gap: REVIEW_GAP, alignItems: "start" }}>
-          {p.items.map((it, i) => (
+          {p.sec.items.map((it, i) => (
             <Tile key={it.cell.id} {...p} it={it} dropBefore={sceneAt === i} />
           ))}
           <button
@@ -1072,7 +1056,8 @@ function Section(p: SecProps) {
               border: "1px dashed var(--line)",
               borderRadius: 9,
               display: "flex",
-              flexDirection: "column",
+              // ★씬이 다 접혀 머리줄 높이로 낮아지면 가로로 눕힌다
+              flexDirection: (minH || 240) < 80 ? "row" : "column",
               alignItems: "center",
               justifyContent: "center",
               gap: 6,
@@ -1080,7 +1065,7 @@ function Section(p: SecProps) {
               fontSize: "var(--text-xs)",
             }}
           >
-            {sceneAt !== null && sceneAt >= p.items.length && <Mark />}
+            {sceneAt !== null && sceneAt >= p.sec.items.length && <Mark />}
             {Icon.plus}
             {t("scenes.addScene")}
           </button>
@@ -1124,6 +1109,8 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const state = stateOf(c, it.files, p.judgeOf);
   const fresh = js.includes("new");
   const editing = p.editing === c.id;
+  /** 통과 접기로 머리줄만 보이는가 — 고른 씬 · 고치는 씬은 펼친 채다 (`ReviewGrid` 의 `hideOk` 와 같은 조건) */
+  const collapsed = p.foldOk && state === "ok" && p.focusCell !== c.id && !editing;
   const more = !!p.more[c.id];
   const redo = redoOf(it);
   const rename = useRename(c.name, (v) => p.onPatchCell(it, { name: v }));
@@ -1151,7 +1138,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       io.disconnect();
       ro.disconnect();
     };
-  }, [editing]);
+  }, [editing, collapsed]);
   /** ★판의 긴 변이 썸네일(512)보다 크게 그려지면 원본을 쓴다 */
   const thumb = !imgW || Math.max(imgW, imgW / p.ratio) * win.devicePixelRatio <= 512;
 
@@ -1171,6 +1158,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       data-scene={c.id}
       data-review-card={c.id}
       data-review-state={state}
+      data-review-collapsed={collapsed ? "" : undefined}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("button, input, textarea, [data-scene-lines]")) return;
         p.onSelect(it);
@@ -1192,7 +1180,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
       {p.dropBefore && <Mark />}
       <div
         data-review-head={redo ? "redo" : ""}
-        style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 9px", minWidth: 0, borderRadius: "8px 8px 0 0", ...(redo ? { background: "color-mix(in srgb, var(--err) 26%, var(--panel))" } : null) }}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 9px", minWidth: 0, borderRadius: collapsed ? 8 : "8px 8px 0 0", ...(redo ? { background: "color-mix(in srgb, var(--err) 26%, var(--panel))" } : null) }}
       >
         <span data-scene-grip={c.id} {...grip} onClick={(e) => e.stopPropagation()} style={{ ...grip.style, display: "grid", color: "var(--ink-faint)", marginRight: -2, flexShrink: 0 }}>
           {Icon.grip}
@@ -1228,7 +1216,7 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         </div>
       </div>
 
-      {!editing && (
+      {!editing && !collapsed && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "0 9px", minWidth: 0 }}>
           <div
             ref={imgRef}
@@ -1347,60 +1335,62 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: "1 0 auto" } : null) }}>
-        {!editing && (
-          <JudgeButtons pass={j === "ok"} redo={!!c.redo} noPass={!file} noRedo={!it.files.length} onPass={() => file && p.onPass(it, file)} onRedo={() => p.onRedo(it)} />
-        )}
-        {!editing && c.redo && it.files.length > 0 && <CommentInput cell={c} onPatch={(patch) => p.onPatchCell(it, patch)} />}
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            p.onSelect(it);
-          }}
-          /* ★고치는 동안은 카드 높이를 다 쓰고, 글이 그보다 길면 **카드가 자란다.** 세로로 늘어놓으면(`column`) `SceneCells` 의 기본 크기가
-             0 이라 카드가 안 자라고 칩이 카드 밖으로 나갔다 (게스트 실측 2026-12-16) */
-          style={editing ? { flex: "1 0 auto", display: "flex", minWidth: 0 } : { minWidth: 0 }}
-        >
-          <SceneCells
-            id={c.id}
-            zone={`scene-${c.id}`}
-            set={it.card}
-            cell={c}
-            onChange={(patch) => p.onPatchCell(it, patch)}
-            vert
-            heights={clampHs}
-            heightOf={() => 0}
-            grow={editing}
-            expanded={editing || more}
-            typingLine={p.typing === c.id ? "" : null}
-            label={cols.length > 1 ? (col) => <LineLabel dest={col.dest} /> : undefined}
-            list={{
-              bg: "var(--panel)",
-              onOpen: () => {
-                if (useReview.getState().editing !== c.id) useReview.getState().edit(c.id, boxRef.current?.offsetHeight ?? 0);
-              },
-              onMore: () => useReview.getState().setMore(c.id, true),
-              onDone: () => {
-                if (useReview.getState().editing === c.id) useReview.getState().edit(null);
-              },
-            }}
-          />
-          {more && !editing && (
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button
-                data-review-less={c.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  useReview.getState().setMore(c.id, false);
-                }}
-                style={{ padding: "1px 4px", borderRadius: 5, color: "var(--ink-faint)", fontSize: "var(--text-2xs)", fontFamily: "var(--font-mono)" }}
-              >
-                {t("review.less")}
-              </button>
-            </div>
+      {!collapsed && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: editing ? "0 9px 9px" : "8px 9px 9px", minWidth: 0, ...(editing ? { flex: "1 0 auto" } : null) }}>
+          {!editing && (
+            <JudgeButtons pass={j === "ok"} redo={!!c.redo} noPass={!file} noRedo={!it.files.length} onPass={() => file && p.onPass(it, file)} onRedo={() => p.onRedo(it)} />
           )}
+          {!editing && c.redo && it.files.length > 0 && <CommentInput cell={c} onPatch={(patch) => p.onPatchCell(it, patch)} />}
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onSelect(it);
+            }}
+            /* ★고치는 동안은 카드 높이를 다 쓰고, 글이 그보다 길면 **카드가 자란다.** 세로로 늘어놓으면(`column`) `SceneCells` 의 기본 크기가
+               0 이라 카드가 안 자라고 칩이 카드 밖으로 나갔다 (게스트 실측 2026-12-16) */
+            style={editing ? { flex: "1 0 auto", display: "flex", minWidth: 0 } : { minWidth: 0 }}
+          >
+            <SceneCells
+              id={c.id}
+              zone={`scene-${c.id}`}
+              set={it.card}
+              cell={c}
+              onChange={(patch) => p.onPatchCell(it, patch)}
+              vert
+              heights={clampHs}
+              heightOf={() => 0}
+              grow={editing}
+              expanded={editing || more}
+              typingLine={p.typing === c.id ? "" : null}
+              label={cols.length > 1 ? (col) => <LineLabel dest={col.dest} /> : undefined}
+              list={{
+                bg: "var(--panel)",
+                onOpen: () => {
+                  if (useReview.getState().editing !== c.id) useReview.getState().edit(c.id, boxRef.current?.offsetHeight ?? 0);
+                },
+                onMore: () => useReview.getState().setMore(c.id, true),
+                onDone: () => {
+                  if (useReview.getState().editing === c.id) useReview.getState().edit(null);
+                },
+              }}
+            />
+            {more && !editing && (
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  data-review-less={c.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    useReview.getState().setMore(c.id, false);
+                  }}
+                  style={{ padding: "1px 4px", borderRadius: 5, color: "var(--ink-faint)", fontSize: "var(--text-2xs)", fontFamily: "var(--font-mono)" }}
+                >
+                  {t("review.less")}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -1489,7 +1489,6 @@ export const ko: Dict = {
     redoAllOff: "다시 모두 해제",
     /** 통과한 씬을 격자에서 접는다 (`useUi.reviewFoldOk`) */
     foldOk: "통과 접기",
-    foldedOk: "통과한 씬 {n}개를 접었습니다",
     /** 여러 장 표시 (`1/3`) 위의 휠 */
     wheelTakes: "휠: 앞뒤 이미지",
     prompt: "씬 프롬프트",
