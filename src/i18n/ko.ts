@@ -1466,7 +1466,7 @@ export const ko: Dict = {
     /** 생성을 누르면 다시 뽑는 씬의 표시. 카드에 보이는 그림의 판정과 상관없이 씬에 붙는다 (`ReviewGrid` 의 `RedoTag`) */
     redo: "씬 다시 생성",
     picked: "통과 {a}/{b}",
-    allPicked: "전부 통과",
+    allPicked: "전체 통과",
     /** 미저장 중 통과한 그림을 한 번에 파일로 저장 (`ReviewGrid` 의 필터 줄) */
     saveOk: "통과 {n}장 저장",
     savedOk: "통과한 그림 {n}장을 저장했습니다",
@@ -1481,7 +1481,7 @@ export const ko: Dict = {
     dropRestUndo: "Ctrl+Z 로 되돌릴 수 있습니다.",
     droppedRest: "이미지 {n}장을 지웠습니다",
     /** 검수 필터 줄의 일괄 판정 — 보이는 씬 카드의 씬 전부. 다 그 상태면 누를 때 전부 푼다 (`lib/review` 의 `passAll` · `redoAll`) */
-    passAll: "전부 통과",
+    passAll: "전체 통과",
     passAllHint: "씬마다 보이는 그림을 통과",
     passAllOff: "통과 모두 해제",
     redoAll: "전체 다시",

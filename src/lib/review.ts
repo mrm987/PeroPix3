@@ -82,17 +82,17 @@ export function redoScene(groupId: string, cell: Slot, files: string[]): void {
   s.judgeScene(groupId, cell.id, Object.fromEntries(fresh.map((f) => [f, null])), fresh.length > 0 || !cell.redo);
 }
 
-/** 「전부 통과」 · 「전체 다시」가 보는 씬 하나 — `shown` 은 카드에 보이는 그림 (대기 칸을 보이고 있으면 `null`) */
+/** 「전체 통과」 · 「전체 다시」가 보는 씬 하나 — `shown` 은 카드에 보이는 그림 (대기 칸을 보이고 있으면 `null`) */
 export type BulkScene = { cell: Slot; files: string[]; shown: string | null };
 
-/** 「전부 통과」의 대상 — 그림이 있는 씬. 대상이 다 통과면 켜진 것이다 */
+/** 「전체 통과」의 대상 — 그림이 있는 씬. 대상이 다 통과면 켜진 것이다 */
 const passTargets = (list: BulkScene[]) => list.filter((x) => x.files.length);
 export const allPassed = (list: BulkScene[], judgeOf: (f: string) => Judge | undefined): boolean => {
   const ts = passTargets(list);
   return ts.length > 0 && ts.every((x) => stateOf(x.cell, x.files, judgeOf) === "ok");
 };
 
-/** ★★전부 통과 — 통과가 아닌 씬마다 **보이는 그림**을 통과로 준다 (한 장씩 누른 것과 같다, `passTake`). 이미 통과인 씬은 그대로다.
+/** ★★전체 통과 — 통과가 아닌 씬마다 **보이는 그림**을 통과로 준다 (한 장씩 누른 것과 같다, `passTake`). 이미 통과인 씬은 그대로다.
  *  ★다 통과면 **전부 푼다** — 대상 씬의 통과를 모두 뗀다 (사용자 지시 2026-12-18: 한 번 더 누르면 전체 해제) */
 export function passAll(groupId: string, list: BulkScene[]): void {
   const s = useWs.getState();

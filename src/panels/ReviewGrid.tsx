@@ -161,7 +161,7 @@ export function ReviewSwitch({ overlay }: { overlay?: boolean }) {
   );
 }
 
-/** 위 줄 탭 이름 옆의 통과 수 — 검수일 때만. 씬이 전부 통과면 「전부 통과」 */
+/** 위 줄 탭 이름 옆의 통과 수 — 검수일 때만. 씬이 다 통과면 「전체 통과」 */
 export function TabTally({ tabId }: { tabId: string }) {
   const t = useI18n((s) => s.t);
   const on = useReviewOn();
@@ -660,7 +660,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     toast(t("review.droppedRest", { n: gone.length }));
   };
 
-  /** ★★전부 통과 · 전체 다시 — 대상은 「통과 빼고 지우기」와 같이 **보이는 씬 카드**의 씬이다 (통과 접기로 빠진 씬도 든다).
+  /** ★★전체 통과 · 전체 다시 — 대상은 「통과 빼고 지우기」와 같이 **보이는 씬 카드**의 씬이다 (접힌 씬도 든다).
    *  다 그 상태면 버튼이 켜져 보이고, 누르면 전부 푼다 (사용자 지시 2026-12-18). 규칙은 `lib/review` 의 `passAll` · `redoAll` */
   const bulk: BulkScene[] = shownItems.map((it) => ({ cell: it.cell, files: it.files, shown: shownFile(it) }));
   const passedAll = allPassed(bulk, judgeOf);

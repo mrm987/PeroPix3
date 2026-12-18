@@ -343,7 +343,7 @@ type S = {
   /** 씬 하나의 판정을 고친다 — 그림마다의 것(`patch`, `null` 은 지운다)과 씬의 「다시」를 한 번에. `Ctrl+Z` 한 번으로 함께 돌아온다.
    *  ★무엇을 켜고 끄는지의 규칙은 `lib/review` 의 `passTake` · `redoScene` 이다 */
   judgeScene: (groupId: string, cellId: string, patch: Record<string, Judge | null>, redo: boolean) => void;
-  /** 여러 씬의 판정을 한 번에 고친다 — `redo` 는 씬 id → 「다시」. `Ctrl+Z` 한 번으로 전부 돌아온다 (검수의 「전부 통과」 · 「전체 다시」) */
+  /** 여러 씬의 판정을 한 번에 고친다 — `redo` 는 씬 id → 「다시」. `Ctrl+Z` 한 번으로 전부 돌아온다 (검수의 「전체 통과」 · 「전체 다시」) */
   judgeScenes: (groupId: string, patch: Record<string, Judge | null>, redo: Record<string, boolean>) => void;
   /** 판정을 그때 상태로 되돌린다 — 되돌리기 로그가 담아 둔 길이다 */
   restoreJudge: (before: Record<string, Judge>) => void;
