@@ -28,7 +28,7 @@ import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
 import { applySeed } from "../lib/applySeed";
-import { cardWOfCols, defaultShown, oldestFirst, passTake, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type SceneState } from "../lib/review";
+import { allPassed, allRedo, cardWOfCols, defaultShown, oldestFirst, passAll, passTake, redoAll, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type BulkScene, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { sceneCardSave, takeSrc } from "./SceneLane";
@@ -235,8 +235,13 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   /** 씬 카드 필터 — 그 카드가 없어졌으면 전체 */
   const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
   const vsecs = fcard ? secs.filter((s) => s.card.id === fcard) : secs;
-  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 */
-  const nav = vsecs.filter((s) => !s.card.folded).flatMap((s) => s.items);
+  /** ★★통과 접기 — 통과한 씬을 격자에서 뺀다. 다시 뽑을 씬만 보려고 (사용자 지시 2026-12-18).
+   *  ★고른 씬 · 프롬프트를 고치는 씬은 통과해도 남는다. 누르자마자 카드가 사라지면 보던 자리가 밀린다 — 다른 씬으로 옮기면 접힌다 */
+  const foldOk = useUi((u) => u.reviewFoldOk);
+  const hideOk = (it: Item) => foldOk && it.cell.id !== focusCell && it.cell.id !== editing && st(it) === "ok";
+  const visOf = (sec: Sec) => (foldOk ? sec.items.filter((it) => !hideOk(it)) : sec.items);
+  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 (통과 접기로 빠진 씬도 건너뛴다) */
+  const nav = vsecs.filter((s) => !s.card.folded).flatMap(visOf);
   const lbList = nav.flatMap((it) => it.files.map((f) => ({ it, f })));
   const unCount = items.filter((it) => st(it) === "un").length;
   const selIt = items.find((it) => it.cell.id === focusCell);
@@ -558,10 +563,20 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     return () => win.removeEventListener("wheel", onWheel);
   }, [win]);
 
+  /** ★끌어 놓은 자리는 **보이는 씬**의 틈 번호다 (`useLaneReorder` 가 그려진 카드로 센다). 통과 접기로 빠진 씬이 있으면 카드 전체의 자리로 옮긴다 —
+   *  보이는 씬의 앞, 끝이면 마지막으로 보이는 씬의 뒤 */
+  const realIndex = (cardId: string, index: number): number => {
+    const sec = secs.find((x) => x.card.id === cardId);
+    if (!sec || index < 0) return index;
+    const vis = visOf(sec);
+    if (vis.length === sec.items.length) return index;
+    if (!vis.length) return -1;
+    return index < vis.length ? vis[index].index : vis[vis.length - 1].index + 1;
+  };
   const lane = useLaneReorder({
     scrollRef,
     grid: true,
-    onMoveScene: (cellId, cardId, index) => g && useWs.getState().moveScene(g.id, cellId, cardId, index),
+    onMoveScene: (cellId, cardId, index) => g && useWs.getState().moveScene(g.id, cellId, cardId, realIndex(cardId, index)),
     onMoveCard: (cardId, index) => g && useWs.getState().moveCard(g.id, cardId, index),
   });
   const dragCard = lane.drag?.kind === "card" && g ? g.cards.find((k) => k.id === lane.drag!.id) : null;
@@ -656,10 +671,29 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
     toast(t("review.droppedRest", { n: gone.length }));
   };
 
+  /** ★★전부 통과 · 전체 다시 — 대상은 「통과 빼고 지우기」와 같이 **보이는 씬 카드**의 씬이다 (통과 접기로 빠진 씬도 든다).
+   *  다 그 상태면 버튼이 켜져 보이고, 누르면 전부 푼다 (사용자 지시 2026-12-18). 규칙은 `lib/review` 의 `passAll` · `redoAll` */
+  const bulk: BulkScene[] = shownItems.map((it) => ({ cell: it.cell, files: it.files, shown: shownFile(it) }));
+  const passedAll = allPassed(bulk, judgeOf);
+  const redoneAll = allRedo(bulk, judgeOf);
+  const canPass = bulk.some((x) => x.files.length);
+  const canRedo = bulk.some((x) => x.files.length && !x.cell.locked);
+  const okN = shownItems.filter((it) => st(it) === "ok").length;
+  /** 켜진 일괄 버튼 — 카드의 통과 · 다시 버튼이 켜진 모양과 같다 (`JudgeButtons`) */
+  const bulkChip = (lit: boolean, col: string, can: boolean): React.CSSProperties => ({
+    ...chip(false),
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
+    opacity: can ? 1 : 0.35,
+    ...(lit ? { border: `1px solid ${col}`, background: `color-mix(in srgb, ${col} 22%, var(--bg))`, color: "var(--ink)" } : null),
+  });
+
   return (
     <div data-review style={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      {/* 필터 줄 — 씬 카드로만 거른다 (판정 필터는 걷었다, 사용자 지시 2026-12-14) */}
-      <div data-review-bar style={{ height: 40, flexShrink: 0, display: "flex", alignItems: "center", gap: 5, padding: "0 12px", borderBottom: "1px solid var(--line)" }}>
+      {/* 필터 줄 — 씬 카드로만 거른다 (판정 필터는 걷었다, 사용자 지시 2026-12-14).
+          ★좁으면 오른쪽 버튼 묶음이 다음 줄로 내려간다. 한 줄에 우겨 넣으면 씬 카드 필터가 다 잘려 안 보였다 */}
+      <div data-review-bar style={{ minHeight: 40, flexShrink: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, rowGap: 6, padding: "6px 12px", borderBottom: "1px solid var(--line)" }}>
         <ReviewSwitch />
         <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 4px", flexShrink: 0 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden" }}>
@@ -689,7 +723,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             </button>
           )}
         </div>
-        <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: 4, fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
+        <div style={{ marginLeft: "auto", minWidth: 0, display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 4, rowGap: 6, fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
           {okPreviews.length > 0 && (
             <>
               <button
@@ -704,6 +738,33 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
               <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
             </>
           )}
+          <button data-review-fold-ok data-on={foldOk ? "" : undefined} onClick={() => useUi.getState().setReviewFoldOk(!foldOk)} style={chip(foldOk)}>
+            {t("review.foldOk")}
+            <small style={{ marginLeft: 3, opacity: 0.7 }}>{okN}</small>
+          </button>
+          <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
+          <button
+            data-review-pass-all
+            data-on={passedAll ? "" : undefined}
+            data-tip={t(passedAll ? "review.passAllOff" : "review.passAllHint")}
+            disabled={!canPass}
+            onClick={() => g && passAll(g.id, bulk)}
+            style={bulkChip(passedAll, "var(--ok)", canPass)}
+          >
+            {Icon.check13}
+            {t("review.passAll")}
+          </button>
+          <button
+            data-review-redo-all
+            data-on={redoneAll ? "" : undefined}
+            data-tip={t(redoneAll ? "review.redoAllOff" : "review.redoAllHint")}
+            disabled={!canRedo}
+            onClick={() => g && redoAll(g.id, bulk)}
+            style={bulkChip(redoneAll, "var(--err)", canRedo)}
+          >
+            {Icon.retry13}
+            {t("review.redoAll")}
+          </button>
           <button
             data-review-drop-rest
             data-tip={t("review.dropRestHint", { n: rest.length })}
@@ -760,6 +821,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
                 <DropLine on={lane.drop?.kind === "card" && lane.drop.index === ci} />
                 <Section
                   sec={sec}
+                  items={visOf(sec)}
                   groupId={g.id}
                   chars={chars}
                   ratio={ratio}
@@ -866,6 +928,8 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
 
 type SecProps = {
   sec: Sec;
+  /** 격자에 그릴 씬 — 통과 접기로 빠진 씬을 뺀 것 (배너의 통과 수는 `sec.items` 전부로 센다) */
+  items: Item[];
   groupId: string;
   chars: { name: string }[];
   ratio: number;
@@ -925,7 +989,7 @@ function Section(p: SecProps) {
     measure();
     const ro = observeSize(el, measure);
     return () => ro.disconnect();
-  }, [folded, p.sec.items.length, p.editing, p.cardW]);
+  }, [folded, p.items.length, p.editing, p.cardW]);
 
   return (
     <div data-scene-card={card.id}>
@@ -988,9 +1052,15 @@ function Section(p: SecProps) {
           <CardBannerButtons card={card} groupId={p.groupId} chars={p.chars} rename={rename} onPatch={onPatch} />
         </div>
       </div>
-      {!folded && (
+      {/* ★통과 접기로 씬이 다 빠졌으면 격자 대신 한 줄 — 빈 「씬 추가」 칸만 크게 남지 않게 */}
+      {!folded && !p.items.length && p.sec.items.length > 0 && (
+        <div data-review-folded-ok={card.id} style={{ padding: "6px 10px", border: "1px dashed var(--line)", borderRadius: 7, fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
+          {t("review.foldedOk", { n: p.sec.items.length })}
+        </div>
+      )}
+      {!folded && (p.items.length > 0 || !p.sec.items.length) && (
         <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(min(${p.cardW}px, 100%), 1fr))`, gap: REVIEW_GAP, alignItems: "start" }}>
-          {p.sec.items.map((it, i) => (
+          {p.items.map((it, i) => (
             <Tile key={it.cell.id} {...p} it={it} dropBefore={sceneAt === i} />
           ))}
           <button
@@ -1010,7 +1080,7 @@ function Section(p: SecProps) {
               fontSize: "var(--text-xs)",
             }}
           >
-            {sceneAt !== null && sceneAt >= p.sec.items.length && <Mark />}
+            {sceneAt !== null && sceneAt >= p.items.length && <Mark />}
             {Icon.plus}
             {t("scenes.addScene")}
           </button>

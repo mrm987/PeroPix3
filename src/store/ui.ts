@@ -238,6 +238,8 @@ type Persisted = {
   /** 검수 카드의 크기 — 카드 폭의 하한(px)이다. 카드는 남는 폭을 나눠 가지므로 이 값이 열 수를 정한다 (`lib/review` 의 `reviewCols`).
    *  필터 줄의 − + 와 Ctrl+휠이 열 하나씩 바꾼다 (사용자 지시 2026-12-15) */
   reviewCardW: number;
+  /** 검수에서 통과한 씬을 접어 둘지 — 다시 뽑을 씬만 보려고 (사용자 지시 2026-12-18). ★고른 씬은 통과해도 보인다 (`ReviewGrid` 의 `hideOk`) */
+  reviewFoldOk: boolean;
   /** 세로 모드에서 씬 **줄마다의 높이**(px) — 가로 모드의 줄 폭(`laneLineW`)과 짝이다. 칸의 아래 경계를 끌어 바꾸고, 넣을 곳이 열쇠다.
    *  없으면 기본값 (`laneLineHeight`).
    *  ★끄는 축이 두 번 바뀌었다: 높이 → 기둥 폭(`laneColW`, 사용자 지시 2026-11-10) → 다시 높이 (사용자 지시 2026-12-11).
@@ -325,6 +327,7 @@ const DEFAULTS: Persisted = {
   laneSide: "bottom",
   review: false,
   reviewCardW: 220,
+  reviewFoldOk: false,
   laneWidth: 420,
   laneLineH: {},
   view: { cat: {}, fold: {}, tab: {}, hide: {}, frame: {}, pan: {} },
@@ -439,6 +442,7 @@ type S = Persisted & {
   setLaneSide: (v: "bottom" | "right") => void;
   setReview: (v: boolean) => void;
   setReviewCardW: (n: number) => void;
+  setReviewFoldOk: (v: boolean) => void;
   setLaneLineH: (dest: string, n: number) => void;
   /** 작업 상태 한 칸을 적어 둔다 (`view` 주석) */
   setView: <K extends keyof S["view"]>(kind: K, id: string, v: S["view"][K][string]) => void;
@@ -564,6 +568,10 @@ export const useUi = create<S>((set, get) => ({
   },
   setReviewCardW: (n) => {
     set({ reviewCardW: n });
+    get().commitLayout();
+  },
+  setReviewFoldOk: (v) => {
+    set({ reviewFoldOk: v });
     get().commitLayout();
   },
   // ★지금 보고 있는 모드의 몫만 바꾼다 (`PanelWidths` 의 ★★주)
@@ -752,7 +760,7 @@ export const useUi = create<S>((set, get) => ({
       laneHeight, artistH, artistOpen, artistColor, artistAlways, font, textScale, importPick, aiWidth, aiCollapsed,
       notifyDone, notifySound, notifyVolume, perSlot, curated, agentAuto, agentAskHard,
       tagSuggest, artistPrefix, weightHl, fmView, streamPreview, focusNewPending, saveFormat, enhanceLast, maskBrush, convertLast, editLast, editorBrush, editorText,
-      editorBubble, editorSfx, editorBg, sizeLast, laneSide, review, reviewCardW, laneWidth, laneLineH, view } = get();
+      editorBubble, editorSfx, editorBg, sizeLast, laneSide, review, reviewCardW, reviewFoldOk, laneWidth, laneLineH, view } = get();
     try {
       localStorage.setItem(
         KEY,
@@ -802,6 +810,7 @@ export const useUi = create<S>((set, get) => ({
           laneSide,
           review,
           reviewCardW,
+          reviewFoldOk,
           laneWidth,
           laneLineH,
           view,

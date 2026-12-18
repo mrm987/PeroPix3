@@ -335,6 +335,8 @@ type S = {
   /** 씬 하나의 판정을 고친다 — 그림마다의 것(`patch`, `null` 은 지운다)과 씬의 「다시」를 한 번에. `Ctrl+Z` 한 번으로 함께 돌아온다.
    *  ★무엇을 켜고 끄는지의 규칙은 `lib/review` 의 `passTake` · `redoScene` 이다 */
   judgeScene: (groupId: string, cellId: string, patch: Record<string, Judge | null>, redo: boolean) => void;
+  /** 여러 씬의 판정을 한 번에 고친다 — `redo` 는 씬 id → 「다시」. `Ctrl+Z` 한 번으로 전부 돌아온다 (검수의 「전부 통과」 · 「전체 다시」) */
+  judgeScenes: (groupId: string, patch: Record<string, Judge | null>, redo: Record<string, boolean>) => void;
   /** 판정을 그때 상태로 되돌린다 — 되돌리기 로그가 담아 둔 길이다 */
   restoreJudge: (before: Record<string, Judge>) => void;
   /** 「새로」 표시를 뗀다 (판정은 아니다 — 되돌리기 목록에 안 넣는다, `lib/review` 의 `clearFresh`) */
@@ -1556,27 +1558,35 @@ export const useWs = create<S>((set, get) => ({
   },
 
   judgeScene(groupId, cellId, patch, redo) {
+    get().judgeScenes(groupId, patch, { [cellId]: redo });
+  },
+
+  judgeScenes(groupId, patch, redo) {
     const spec = get().spec;
     const g = spec?.sceneGroups.find((x) => x.id === groupId);
-    const cell = g?.kind === "sceneGroup" ? allCells(g).find((c) => c.id === cellId) : undefined;
-    if (!spec || !cell) return;
+    if (!spec || g?.kind !== "sceneGroup") return;
+    const cells = allCells(g).filter((c) => c.id in redo);
+    if (!cells.length) return;
     // ★미저장 그림은 경로가 없어 판정을 그 그림(메모리)에 붙인다 — 저장하면 `saveTake` 가 옮겨 적는다
     const pick = (pv: boolean) => Object.fromEntries(Object.entries(patch).filter(([f]) => isPreviewFile(f) === pv));
     const real = pick(false);
     const cur = spec.selection.judge ?? {};
     const was = Object.fromEntries(Object.keys(real).map((f) => [f, cur[f] ?? null]));
+    const wasRedo = Object.fromEntries(cells.map((c) => [c.id, !!c.redo]));
     const pvBack = usePreviews.getState().judge(pick(true));
-    const write = (p: Record<string, Judge | null>, r: boolean) => {
+    const write = (p: Record<string, Judge | null>, r: Record<string, boolean>) => {
       const now = get().spec;
       if (!now) return;
-      set({ spec: withRedo(withJudge(now, p), groupId, new Set([cellId]), r) });
+      const on = new Set(Object.keys(r).filter((k) => r[k]));
+      const off = new Set(Object.keys(r).filter((k) => !r[k]));
+      set({ spec: withRedo(withRedo(withJudge(now, p), groupId, on, true), groupId, off, false) });
       queueSave(get);
     };
     pushUndo(t("common.undoJudge"), () => {
       pvBack();
-      write(was, !!cell.redo);
+      write(was, wasRedo);
     });
-    write(real, redo);
+    write(real, Object.fromEntries(cells.map((c) => [c.id, redo[c.id]])));
   },
 
   restoreJudge(before) {
