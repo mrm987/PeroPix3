@@ -92,6 +92,9 @@ export type Slot = {
   redo?: boolean;
   /** 검수 코멘트 — 씬에 하나다. 「다시」인 씬에서 보인다 (`panels/ReviewGrid`). 복제하면 따라가지 않는다 */
   comment?: string;
+  /** ★검수 격자에서 이 씬을 **손으로** 접었나 · 폈나 (사용자 지시 2026-12-18). 없으면 통과 접기가 정한다 (`lib/review` 의 `foldedOf`).
+   *  화면 상태지만 카드의 `folded` 처럼 탭에 남는다. 복제하면 따라가지 않는다 */
+  fold?: boolean;
 };
 
 /** 그림마다의 검수 판정 — `ok` 통과 · `new` 이미 그림이 있던 씬에 새로 들어와 아직 판정하지 않은 것 (`lib/review`). 「다시」는 씬의 것이다 (`Slot.redo`) */
@@ -2367,7 +2370,7 @@ export const useWs = create<S>((set, get) => ({
     const seq = tab.cellSeq ?? maxCellNum(allCells(tab)) + 1;
     // ★검수의 「다시」와 코멘트는 그 씬의 것이라 복제에 따라가지 않는다
     const cell: Slot = opts.from
-      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name, redo: undefined, comment: undefined }
+      ? { ...opts.from, id: `c${seq}`, name: opts.name ?? opts.from.name, redo: undefined, comment: undefined, fold: undefined }
       : {
           id: `c${seq}`,
           /* ★★이름 규칙은 **모든 층이 같다** (사용자 지시 2026-08-27) — 「새 씬」이고,

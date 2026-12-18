@@ -1441,6 +1441,8 @@ export const en = {
     redoAllHint: "Mark every scene with images for retry (locked scenes excluded)",
     redoAllOff: "Clear every retry",
     foldOk: "Fold passed",
+    foldScene: "Fold",
+    unfoldScene: "Unfold",
     /** Wheel over the take counter (`1/3`) */
     wheelTakes: "Wheel: previous / next image",
     prompt: "Scene prompt",

@@ -45,6 +45,18 @@ export function reviewTakes(all: Rec[], group: Group, cell: Slot, cells = allCel
 
 /** 씬 상태. ★새로 들어온 그림을 아직 판정하지 않았으면 미판정, 씬이 다시면 다시, 통과한 그림이 있으면 통과다.
  *  예전부터 있던 판정 안 한 그림은 쓰지 않는 후보로 보고 넘어간다 (통과한 그림이 하나라도 있으면 통과) */
+/** ★검수 격자에서 이 씬이 머리줄만 보이나. 손으로 접거나 편 것(`Slot.fold`)이 먼저고, 없으면 **통과 접기**가 정한다 —
+ *  통과한 씬이 접히되 고른 씬은 펼친 채다 (누르자마자 카드가 줄면 보던 자리가 밀린다). 고치는 씬은 부르는 쪽이 뺀다 */
+export function foldedOf(cell: Slot, state: SceneState, foldOk: boolean, focused: boolean): boolean {
+  return cell.fold ?? (foldOk && state === "ok" && !focused);
+}
+
+/** 접기 버튼을 누른 후의 `Slot.fold` — 통과 접기가 정하는 것과 같아지면 손으로 정한 것을 지운다 (다시 통과 접기를 따른다) */
+export function foldToggled(cell: Slot, state: SceneState, foldOk: boolean, focused: boolean): boolean | undefined {
+  const next = !foldedOf(cell, state, foldOk, focused);
+  return next === foldedOf({ ...cell, fold: undefined }, state, foldOk, focused) ? undefined : next;
+}
+
 export function stateOf(cell: Slot, files: string[], judgeOf: (f: string) => Judge | undefined): SceneState {
   if (!files.length) return "empty";
   const js = files.map(judgeOf);

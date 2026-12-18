@@ -28,7 +28,7 @@ import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
 import { applySeed } from "../lib/applySeed";
-import { allPassed, allRedo, cardWOfCols, defaultShown, oldestFirst, passAll, passTake, redoAll, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type BulkScene, type SceneState } from "../lib/review";
+import { allPassed, allRedo, cardWOfCols, defaultShown, foldedOf, foldToggled, oldestFirst, passAll, passTake, redoAll, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type BulkScene, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { sceneCardSave, takeSrc } from "./SceneLane";
@@ -236,10 +236,10 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   const fcard = filter && g && filter.group === g.id && g.cards.some((k) => k.id === filter.card) ? filter.card : null;
   const vsecs = fcard ? secs.filter((s) => s.card.id === fcard) : secs;
   /** ★★통과 접기 — 통과한 씬은 머리줄만 남기고 접는다. 다시 뽑을 씬만 보려고 (사용자 지시 2026-12-18: 격자에서 빼지 말고 접은 것처럼).
-   *  ★고른 씬 · 프롬프트를 고치는 씬은 통과해도 펼친 채다. 누르면 펼쳐지고, 다른 씬으로 옮기면 다시 접힌다 (`Tile` 의 `collapsed`) */
+   *  ★씬마다 손으로도 접고 편다 (`Slot.fold`, 그 씬의 접기 버튼). 판정은 `foldedOf` 하나다 (`Tile` 의 `collapsed`) */
   const foldOk = useUi((u) => u.reviewFoldOk);
-  const hideOk = (it: Item) => foldOk && it.cell.id !== focusCell && it.cell.id !== editing && st(it) === "ok";
-  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 (통과 접기로 접힌 씬도 건너뛴다) */
+  const hideOk = (it: Item) => it.cell.id !== focusCell && it.cell.id !== editing && foldedOf(it.cell, st(it), foldOk, false);
+  /** 방향키 · 라이트박스가 넘기는 씬 — 보이는 씬 카드 중 접지 않은 것 (접힌 씬은 건너뛴다. 고른 씬은 접혀 있어도 자기 자리다) */
   const nav = vsecs.filter((s) => !s.card.folded).flatMap((s) => s.items.filter((it) => !hideOk(it)));
   const lbList = nav.flatMap((it) => it.files.map((f) => ({ it, f })));
   const unCount = items.filter((it) => st(it) === "un").length;
@@ -1109,8 +1109,8 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
   const state = stateOf(c, it.files, p.judgeOf);
   const fresh = js.includes("new");
   const editing = p.editing === c.id;
-  /** 통과 접기로 머리줄만 보이는가 — 고른 씬 · 고치는 씬은 펼친 채다 (`ReviewGrid` 의 `hideOk` 와 같은 조건) */
-  const collapsed = p.foldOk && state === "ok" && p.focusCell !== c.id && !editing;
+  /** 머리줄만 보이는가 — 손으로 접은 것 · 통과 접기 (`foldedOf`). 프롬프트를 고치는 동안은 펼친다 */
+  const collapsed = !editing && foldedOf(c, state, p.foldOk, p.focusCell === c.id);
   const more = !!p.more[c.id];
   const redo = redoOf(it);
   const rename = useRename(c.name, (v) => p.onPatchCell(it, { name: v }));
@@ -1185,6 +1185,20 @@ function Tile(p: SecProps & { it: Item; dropBefore: boolean }) {
         <span data-scene-grip={c.id} {...grip} onClick={(e) => e.stopPropagation()} style={{ ...grip.style, display: "grid", color: "var(--ink-faint)", marginRight: -2, flexShrink: 0 }}>
           {Icon.grip}
         </span>
+        {/* ★씬마다 접고 펴기 (사용자 지시 2026-12-18) — 누르는 것은 고르기와 별개다 */}
+        <button
+          data-scene-fold={c.id}
+          data-on={collapsed ? "" : undefined}
+          data-tip={t(collapsed ? "review.unfoldScene" : "review.foldScene")}
+          disabled={editing}
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onPatchCell(it, { fold: foldToggled(c, state, p.foldOk, p.focusCell === c.id) });
+          }}
+          style={{ display: "grid", placeItems: "center", width: 18, height: 20, flexShrink: 0, marginRight: -2, borderRadius: 4, color: "var(--ink-faint)" }}
+        >
+          {collapsed ? Icon.chevronRight12 : Icon.chevronDown12}
+        </button>
         <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontWeight: "var(--w-bold)", fontSize: 11, lineHeight: 1, color: "var(--ink-soft)", background: "var(--bg)", border: "1px solid var(--line)", padding: "3px 5px", borderRadius: 5 }}>
           {pad3(it.no)}
         </span>

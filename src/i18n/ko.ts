@@ -1489,6 +1489,9 @@ export const ko: Dict = {
     redoAllOff: "다시 모두 해제",
     /** 통과한 씬을 격자에서 접는다 (`useUi.reviewFoldOk`) */
     foldOk: "통과 접기",
+    /** 씬 하나를 손으로 접고 편다 (검수 카드 머리의 버튼) */
+    foldScene: "접기",
+    unfoldScene: "펼치기",
     /** 여러 장 표시 (`1/3`) 위의 휠 */
     wheelTakes: "휠: 앞뒤 이미지",
     prompt: "씬 프롬프트",
