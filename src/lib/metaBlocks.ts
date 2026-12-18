@@ -46,6 +46,17 @@ const blockWants = (blocks: Block[] | undefined): Want[] =>
     .filter((w) => w.text)
     .map((w) => ({ ...w, wild: hasWildcard(w.text) }));
 
+/** 보낼 때 캐릭터 프롬프트에 하는 변환 (`backend/nai.py` 의 `girl_tags`, 공홈과 같다) — 이어 붙인 글의 **첫** `1girl` 이
+ *  `girl`, 첫 `1boy` 가 `boy` 가 된다. 조각으로 나뉘어 있으니 그 글이 처음 나오는 조각 하나만 바꾼다 */
+const girlTags = (wants: Want[]): Want[] => {
+  const out = [...wants];
+  for (const [from, to] of [["1girl", "girl"], ["1boy", "boy"]] as const) {
+    const i = out.findIndex((w) => w.text.includes(from));
+    if (i >= 0) out[i] = { ...out[i], text: out[i].text.replace(from, to) };
+  }
+  return out;
+};
+
 /** `s` 를 조각들이 이어 붙은 것으로 읽는다. 못 읽으면 `undefined`.
  *
  *  ★★**글자가 아니라 태그 차례로 맞춘다.** 같은 칩도 앱 버전마다 글로 쓰는 모양이 달랐다
@@ -143,7 +154,8 @@ export function splitMeta(m: MetaText, env: MetaEnv | null | undefined): MetaSpl
     out.characters = m.characters.map((mc) => {
       for (let k = from; k < on.length; k++) {
         const wants = [...blockWants(on[k].prompt), ...sceneWants((t) => Array.isArray(t) && t.includes(k))];
-        const got = mc.prompt ? alignParts(mc.prompt, wants) : undefined;
+        // ★2026-12-18 부터는 `1girl` 을 `girl` 로 바꿔 보낸다 (`girlTags`). 그 전 그림은 그대로다
+        const got = mc.prompt ? (alignParts(mc.prompt, wants) ?? alignParts(mc.prompt, girlTags(wants))) : undefined;
         if (!got) continue;
         from = k + 1;
         return { prompt: got, negative: mc.negative ? alignParts(mc.negative, blockWants(on[k].uc)) : undefined };

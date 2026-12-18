@@ -255,8 +255,9 @@ _V45 = {
     "cfg_delay": True,       # Variety+ (skip_cfg_above_sigma)
     "transparency": False,   # 투명 배경
     "enhance_prompt_add": True,
-    #: 따옴표 → `teXt:` 자동 조립이 걸리나 (공홈 `PE().text`) — V4.0 이상 전부 참, V3 이하 거짓
-    "text": True,
+    #: 따옴표 → `teXt:` 자동 조립이 걸리나 (공홈 `PE().autoText`) — V5 만 참, V4.5 는 거짓
+    #: (공홈 번들 08-21 · 11-25 · 12-18 모두 같다. `text` 능력과 다르다 — 그쪽은 V4.0 이상 참이고 이 조립을 안 건다)
+    "auto_text": False,
     "freeform_position": False,  # 캐릭터 좌표를 격자 밖에 둘 수 있나
     "max_characters": 6,
     "cfg_delay_sigma": VARIETY_SIGMA_BASE_V45,
@@ -276,6 +277,7 @@ _V5 = {
     "noise_schedule": False,  # 전송 구간이 karras 로 덮어쓴다
     "cfg_delay": False,       # Variety+ 자체가 없다
     "transparency": True,
+    "auto_text": True,
     "freeform_position": True,
     "max_characters": 32,     # ★코드값. 공홈 홍보 문구의 "22" 는 마케팅이다
     "opus_usage_limit": True,
@@ -316,6 +318,18 @@ CAPS_FALLBACK = {
     "enhance_prompt_add": False,
     "cfg_delay_sigma": VARIETY_SIGMA_BASE_V4,
 }
+
+
+def girl_tags(prompt: str) -> str:
+    """캐릭터 프롬프트의 **첫** `1girl` → `girl`, **첫** `1boy` → `boy`.
+
+    ★★공홈이 생성 직전에 캐릭터 프롬프트마다 한다 (모델 조건 없음, 베이스 프롬프트는 안 바꾼다).
+      `e.prompt.replace(/1girl/,"girl").replace(/1boy/,"boy")` — 번들 08-21 부터 12-18 까지 같다
+      (`docs/nai-web-reference.md` 「캐릭터 프롬프트의 1girl → girl」). 사용자 결정 2026-12-18: 공홈과 맞춘다.
+    ★글자 그대로 첫 자리 하나만 바꾼다 (태그 단위가 아니다). 공홈과 같은 글을 보내려는 것이다.
+    ★메타데이터를 블록으로 가를 때 같은 변환을 한다 (`src/lib/metaBlocks.ts` 의 `girlTags`).
+    """
+    return prompt.replace("1girl", "girl", 1).replace("1boy", "boy", 1)
 
 
 def caps(model: str) -> dict:
@@ -741,6 +755,9 @@ def build_payload(req: GenRequest) -> dict:
     # ★빈 슬롯은 보내지 않는다 (공통 전송 구간이 지운다). 슬롯이 비어 있는데 보내면
     #   캐릭터 수만 늘어나 구도가 달라진다.
     chars = [c for c in req.characters if (c.prompt or "").strip()]
+    # ★★캐릭터 프롬프트의 첫 `1girl`·`1boy` 를 `girl`·`boy` 로 (`girl_tags`). 공홈이 생성 직전에 한다 —
+    #   뒤의 `teXt:` 조립·`v4_prompt` 가 모두 바꾼 글을 본다
+    chars = [dataclasses.replace(c, prompt=girl_tags(c.prompt)) for c in chars]
     # ★★**그 모델이 받는 수까지만 보낸다** (공홈 `PE().maxCharacters` — V4.5 6 · V5 32).
     #
     #   실측 2026-08-21 (Opus 무료 구간이라 값은 안 들었다):
@@ -762,8 +779,9 @@ def build_payload(req: GenRequest) -> dict:
     # ★★따옴표 → `teXt:` **자동 조립** (`naitext.py` 머리 주석).
     #   ★붙는 자리가 **맨 마지막**이다 — 퀄리티 접미사·Enhance 문구·uc 해결이 다 끝난 뒤다
     #     (공홈 순서). 그래서 nsfw 판정도 uc 도 이 문구를 안 본다.
-    #   ★그 모델의 `text` 능력으로 건다 — V3 이하에서는 안 붙는다.
-    if cap["text"]:
+    #   ★★그 모델의 `auto_text` 능력으로 건다 — **V5 만** 붙는다 (공홈 `L.autoText&&…`).
+    #     V4.5 는 따옴표를 그대로 보낸다 (사용자 결정 2026-12-18: 공홈과 맞춘다).
+    if cap["auto_text"]:
         prompt_for_nai = naitext.build(
             prompt_for_nai,
             [{"prompt": c.prompt, "center": c.center} for c in chars],

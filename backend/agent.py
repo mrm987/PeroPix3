@@ -1636,7 +1636,8 @@ Principles:
 - ★★**Text that must appear in the picture word for word (a line of dialogue, a sign, a title)
   goes inside quotes** in the prompt it belongs to. A character's line goes in that character's
   entry (`girl, speech bubble, "Good morning!"`), a sign or title goes in the base. The app
-  collects quoted text and sends it to NAI as a text block on its own (V4 and later).
+  collects quoted text and sends it to NAI as a text block on its own (V5 models; on the 4.5
+  models the quotes go to NAI as they are, the same as on the NovelAI website).
   Do not write a `text:` block by hand - once one exists, the app stops collecting the quotes.
   Quotes mean "draw these letters"; do not use them for anything else.
   Keep the user's words exactly as given - do not translate them unless asked.

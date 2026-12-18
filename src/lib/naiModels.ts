@@ -34,10 +34,9 @@ export type ModelCaps = {
   transparency: boolean;
   /** Enhance 가 프롬프트에 `-2::upscaled, blurry::` 를 끼우나 */
   enhance_prompt_add: boolean;
-  /** 따옴표 → `teXt:` 자동 조립이 걸리나 (공홈 `PE().text`).
-   *  ★★**V5 전용이 아니다** — V4.0·V4.5·V5 모두 참이고 V3 이하만 거짓이다.
-   *  ★조립은 서버가 한다 (`backend/naitext.py`) — 화면은 안내 문구에만 쓴다. */
-  text: boolean;
+  /** 따옴표 → `teXt:` 자동 조립이 걸리나 (공홈 `PE().autoText`). ★V5 만 참이고 V4.5 는 거짓이다.
+   *  ★조립은 서버가 한다 (`backend/naitext.py`). */
+  auto_text: boolean;
   /** 캐릭터 좌표를 격자 밖에 둘 수 있나 */
   freeform_position: boolean;
   max_characters: number;
@@ -70,7 +69,7 @@ const V45: ModelCaps = {
   cfg_delay: true,
   transparency: false,
   enhance_prompt_add: true,
-  text: true,
+  auto_text: false,
   freeform_position: false,
   max_characters: 6,
   cfg_delay_sigma: 58,
@@ -93,6 +92,7 @@ const V5: ModelCaps = {
   noise_schedule: false,
   cfg_delay: false,
   transparency: true,
+  auto_text: true,
   freeform_position: true,
   max_characters: 32,
   opus_usage_limit: true,
