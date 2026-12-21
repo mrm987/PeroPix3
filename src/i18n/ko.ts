@@ -1481,14 +1481,18 @@ export const ko: Dict = {
     dropRestUndo: "Ctrl+Z 로 되돌릴 수 있습니다.",
     droppedRest: "이미지 {n}장을 지웠습니다",
     /** 검수 필터 줄의 일괄 판정 — 보이는 씬 카드의 씬 전부. 다 그 상태면 누를 때 전부 푼다 (`lib/review` 의 `passAll` · `redoAll`) */
-    passAll: "전체 통과",
+    passAll: "all",
     passAllHint: "씬마다 보이는 그림을 통과",
     passAllOff: "통과 모두 해제",
-    redoAll: "전체 다시",
+    redoAll: "all",
     redoAllHint: "그림이 있는 씬을 모두 다시 (잠긴 씬 제외)",
     redoAllOff: "다시 모두 해제",
     /** 통과한 씬을 격자에서 접는다 (`useUi.reviewFoldOk`) */
-    foldOk: "통과 접기",
+    foldOk: "접기",
+    foldOkHint: "통과한 씬 접기",
+    /** 이 탭(씬 그룹 전부)의 통과 이미지를 자동검열의 「검열 전」에 담는다 (`ReviewGrid` 의 필터 줄) */
+    toCensor: "자동검열",
+    toCensorHint: "이 탭의 통과 이미지를 자동검열로 보내기",
     /** 씬 하나를 손으로 접고 편다 (검수 카드 머리의 버튼) */
     foldScene: "접기",
     unfoldScene: "펼치기",

@@ -15,7 +15,7 @@ import { useGen } from "../store/gen";
 import { usePrompt } from "../store/prompt";
 import { runningPendingId, stepKey, useQueue, type Pending } from "../store/queue";
 import { LINE_H, isGenerateKey, useUi } from "../store/ui";
-import { usePreviews, withPreviews, isPreviewFile } from "../store/previews";
+import { droppedOf, usePreviews, withPreviews, isPreviewFile } from "../store/previews";
 import { useReview } from "../store/review";
 import { useSceneFocus } from "../store/sceneFocus";
 import { ask } from "../store/ask";
@@ -28,7 +28,7 @@ import { removeTakes, saveTake } from "../lib/sceneTakes";
 import { clearUndo, undoLast } from "../lib/undo";
 import { wheelIsOver } from "../lib/wheelAt";
 import { applySeed } from "../lib/applySeed";
-import { allPassed, allRedo, cardWOfCols, defaultShown, foldedOf, foldToggled, oldestFirst, passAll, passTake, redoAll, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabTally, useReviewOn, type BulkScene, type SceneState } from "../lib/review";
+import { allPassed, allRedo, cardWOfCols, defaultShown, foldedOf, foldToggled, oldestFirst, passAll, passTake, redoAll, redoScene, REVIEW_CARD_MIN, REVIEW_GAP, reviewCols, stateOf, tabPassed, tabTally, useReviewOn, type BulkScene, type SceneState } from "../lib/review";
 import { DestName, SceneCells } from "./SceneCells";
 import { CardBannerButtons, iconBtn, SceneButtons } from "./SceneButtons";
 import { sceneCardSave, takeSrc } from "./SceneLane";
@@ -668,6 +668,17 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
   const canPass = bulk.some((x) => x.files.length);
   const canRedo = bulk.some((x) => x.files.length && !x.cell.locked);
   const okN = shownItems.filter((it) => st(it) === "ok").length;
+  /** ★★자동검열로 보내기 — 대상은 다른 일괄 버튼과 달리 **이 탭의 씬 그룹 전부**의 통과한 그림이다 (사용자 지시 2026-12-21: 「현재 탭 전체」).
+   *  보내는 방식은 큰 그림의 「자동검열로 보내기」와 같다 (`Canvas` 의 `onCensor`): 검열 목록에 더하고 「검열 전」 탭으로 데려간다 */
+  const tabId = g?.tabId ?? spec?.activeTab;
+  const passed = tabId ? tabPassed(tabId, all) : [];
+  const toCensor = async () => {
+    if (!ws || !passed.length) return;
+    const { useCensor } = await import("../store/censor");
+    await useCensor.getState().addImages(passed.map((f) => droppedOf(ws, f)));
+    useCensor.getState().setTab("before");
+    useUi.getState().setMode("censor");
+  };
   /** 켜진 일괄 버튼 — 카드의 통과 · 다시 버튼이 켜진 모양과 같다 (`JudgeButtons`) */
   const bulkChip = (lit: boolean, col: string, can: boolean): React.CSSProperties => ({
     ...chip(false),
@@ -727,9 +738,16 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
               <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
             </>
           )}
-          <button data-review-fold-ok data-on={foldOk ? "" : undefined} onClick={() => useUi.getState().setReviewFoldOk(!foldOk)} style={chip(foldOk)}>
+          <button
+            data-review-fold-ok
+            data-on={foldOk ? "" : undefined}
+            data-tip={t("review.foldOkHint")}
+            onClick={() => useUi.getState().setReviewFoldOk(!foldOk)}
+            style={{ ...chip(foldOk), display: "inline-flex", alignItems: "center", gap: 5 }}
+          >
+            {Icon.check13}
             {t("review.foldOk")}
-            <small style={{ marginLeft: 3, opacity: 0.7 }}>{okN}</small>
+            <small style={{ opacity: 0.7 }}>{okN}</small>
           </button>
           <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <button
@@ -763,6 +781,17 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           >
             {Icon.trash}
             {t("review.dropRest")}
+          </button>
+          <button
+            data-review-censor
+            data-tip={t("review.toCensorHint")}
+            disabled={!passed.length}
+            onClick={() => void toCensor()}
+            style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, opacity: passed.length ? 1 : 0.35 }}
+          >
+            {Icon.check13}
+            {t("review.toCensor")}
+            <small style={{ opacity: 0.7 }}>{passed.length}</small>
           </button>
           <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <span>
@@ -1494,6 +1523,8 @@ function JudgeButtons(p: { pass: boolean; redo: boolean; noPass?: boolean; noRed
   const t = useI18n((s) => s.t);
   const btn = (v: "ok" | "redo", label: string, key: string, lit: boolean, disabled: boolean | undefined, run: () => void) => {
     const col = v === "ok" ? "var(--ok)" : "var(--err)";
+    // ★아이콘은 필터 줄의 일괄 버튼과 같은 것이다 (사용자 지시 2026-12-21: 버튼 글을 줄이고 아이콘으로 잇는다)
+    const icon = v === "ok" ? Icon.check13 : Icon.retry13;
     return (
       <button
         data-review-judge={v}
@@ -1518,7 +1549,10 @@ function JudgeButtons(p: { pass: boolean; redo: boolean; noPass?: boolean; noRed
           opacity: disabled ? 0.35 : 1,
         }}
       >
-        {label}
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+          {icon}
+          {label}
+        </span>
         <kbd style={{ fontSize: 10, lineHeight: 1, color: "var(--ink-faint)", border: "1px solid var(--line)", borderRadius: 4, padding: "2px 4px", fontFamily: "inherit" }}>{key}</kbd>
       </button>
     );

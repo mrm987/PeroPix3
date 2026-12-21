@@ -189,6 +189,20 @@ export function useReviewPlan(): ReturnType<typeof reviewPlan> | null {
   return reviewPlan(group, withPreviews(records, ws, previews));
 }
 
+/** 위 줄 탭 하나의 **통과한 그림** — 그 탭의 씬 그룹 전부에서, 씬 그룹 · 씬 차례대로, 씬 안에서는 검수 차례(오래된 것이 앞)로.
+ *  ★씬 상태가 아니라 그림의 판정을 본다 — 다시인 씬에 남겨 둔 통과 그림도 쓰는 그림이다 (`redoScene` 의 ★).
+ *  「자동검열」로 보내는 것이 이것이다 (`ReviewGrid` 의 필터 줄, 사용자 지시 2026-12-21) */
+export function tabPassed(tabId: string, all: Rec[]): string[] {
+  const s = useWs.getState();
+  const out: string[] = [];
+  for (const g of s.spec?.sceneGroups ?? []) {
+    if (g.kind !== "sceneGroup" || g.tabId !== tabId) continue;
+    const cells = allCells(g);
+    for (const cell of cells) for (const r of reviewTakes(all, g, cell, cells)) if (s.judgeOf(r.file) === "ok") out.push(r.file);
+  }
+  return out;
+}
+
 /** 위 줄 탭 하나의 통과한 씬 수 / 씬 수 — 그 탭의 씬 그룹 전부를 센다 */
 export function tabTally(tabId: string, all: Rec[]): { ok: number; n: number } {
   const s = useWs.getState();
