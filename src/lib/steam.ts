@@ -448,8 +448,10 @@ export type RegionCloud = {
   inside: Uint8Array;
   /** 안쪽 픽셀의 **그 자리 굵기의 반** (격자 px, 1 ~ `Rc`). `localThick` 의 ★★주 */
   rl: Float32Array;
-  /** 안쪽 픽셀의 덮임 셈 분모 `cloudScale(2·rl) · rl` */
-  krl: Float32Array;
+  /** 안쪽 픽셀의 경계 값 `1 / cloudScale(2·rl)` */
+  ul: Float32Array;
+  /** 안쪽 픽셀이 한 격자 px 들어갈 때 줄어드는 u 의 분모. `cloudScale(2·rl) · rl` 과 경계 밖 자락 길이 중 작은 쪽이다 */
+  den: Float32Array;
   /** 상자 모양이면 v2 타원의 덮임 셈(u = 타원 거리 / k), 아니면 null — 셈한 u 와 둘 중 큰 쪽을 쓴다 */
   ell: Float32Array | null;
   /** 가장자리 노이즈 밭 (`noiseField` 의 `en`, res×res) — 판과 같은 밭을 읽는다 */
@@ -533,7 +535,7 @@ export function prepRegion(
   blurField(signed, w, h, Rc / 2);
   // ★밖은 흐리지 않은 **실제 거리**로 되돌린다 — 경계 밖 자락은 칠한 경계까지의 거리만으로 정한다 (`HALO_R`).
   //   흐린 값은 둥근 영역의 밖에서 거리를 부풀려(볼록한 꼴) 같은 바깥 경계라도 굵기마다 자락이 달라졌다
-  for (let i = 0; i < w * h; i++) if (!inside[i]) signed[i] = Math.sqrt(dOut[i]);
+  for (let i = 0; i < w * h; i++) if (!inside[i]) signed[i] = Math.sqrt(dOut[i]) - 0.5;
   /* ★안쪽은 그 자리 굵기로 흐린 값을 쓴다 (σ = rl/2, `localThick` 의 ★★주). σ 를 반씩 줄인 판 몇 장과 흐리지 않은 판(σ 0)을
      만들어 두고, 픽셀마다 앞뒤 두 장 사이를 σ 로 잇는다. 굵기가 하나뿐인 모양은 판이 한 장이라 전과 같다 */
   if (raw) {
@@ -556,8 +558,29 @@ export function prepRegion(
       signed[i] = lv[j + 1][i] + (lv[j][i] - lv[j + 1][i]) * Math.max(0, Math.min(1, t));
     }
   }
-  const krl = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) if (inside[i]) krl[i] = cloudScale((2 * rl[i]) / gridPerImage) * rl[i];
+  /* ★★경계 가까운 안쪽은 흐리지 않은 거리로 잇는다 (사용자 지적 2026-12-21: 붓 모양을 따라 일자 선이 보인다). 흐림은 볼록한
+     모서리 안쪽을 양수로 밀어 옅게 만드는데 밖은 실제 거리라서, 모서리 둘레에서는 경계 바로 밖 한 줄이 안쪽보다 진해져 가는 선이
+     됐다 (경사 100, 모서리에서 3px: 경계 밖 156 · 안 118). 깊이 0 에서는 흐리지 않은 값, 깊이 σ 부터는 흐린 값을 쓴다.
+     밖은 경계에서 0.5px 떨어진 값부터 시작하므로(위의 `- 0.5`) 안쪽 첫 줄(-0.5)과 한 칸 간격으로 이어진다 */
+  for (let i = 0; i < w * h; i++) {
+    if (!inside[i]) continue;
+    const s = Math.max(1, rl[i] / 2);
+    const wgt = Math.min(1, (depth[i] - 0.5) / s);
+    const r0 = 0.5 - depth[i];
+    signed[i] = r0 + (signed[i] - r0) * wgt;
+  }
+  /* ★★안쪽도 경계 밖 자락보다 느리게 옅어지지 않는다 (사용자 지적 2026-12-21: 경사를 올리면 붓 모양을 따라 일자 선이 보인다).
+     안쪽을 굵기 전체에 걸쳐 옅게 하고 밖은 `HALO_R` 로 정한 길이 안에서 옅게 하면, 두꺼운 칠의 경계에서 옅어지는 속도가 꺾여
+     (경사 100 상자 윗변: 한 픽셀에 2~3 → 16~17) 그 꺾임이 선으로 보였다. 안쪽 분모를 자락 길이로 자르면 경계 양쪽 속도가 같다.
+     40px 붓 한 획보다 얇은 곳은 그대로다 */
+  const halo = haloScale() * HALO_R * gridPerImage;
+  const ul = new Float32Array(w * h), den = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (!inside[i]) continue;
+    const kl = cloudScale((2 * rl[i]) / gridPerImage);
+    ul[i] = 1 / kl;
+    den[i] = Math.min(kl * rl[i], halo);
+  }
   const k = cloudScale((2 * Rc) / gridPerImage);
   /* ★★**상자 모양이면 v2 타원 거리를 겹친다** (둘 중 큰 쪽). 흐림만으로는 정사각형의 속이 여전히 대각선 쪽이
      더 깊었고(같은 반지름에서 축 117 : 대각선 136), 흐림을 굵기만큼 키우면 변의 덮임이 떨어졌다(255 → 223).
@@ -594,14 +617,13 @@ export function prepRegion(
      `res/2·ff` 이므로 격자 px 를 그 비로 밭 px 로 옮겨 읽는다 (밭보다 넓으면 거울처럼 접어 이어 붙인다). */
   const res = 256;
   const field = noiseField(seed, feather, res);
-  const halo = haloScale() * HALO_R * gridPerImage;
-  return { w, h, R, Rc, k, halo, signed, inside, rl, krl, ell, en: field.en, res, fieldScale: ((res / 2) * ff) / ns, strength, shift, start };
+  return { w, h, R, Rc, k, halo, signed, inside, rl, ul, den, ell, en: field.en, res, fieldScale: ((res / 2) * ff) / ns, strength, shift, start };
 }
 
 /** 줄 `y0..y1` 의 덮임을 채운다 (배경 굽기가 몇 줄씩 나눠 부른다). `out` 은 `w*h` */
 export function regionCoverRows(c: RegionCloud, y0: number, y1: number, out: Uint8Array) {
-  const { w, Rc: R, k, halo, signed, inside, rl, krl, ell, en, res, fieldScale, strength, shift, start } = c;
-  const kR = k * R;
+  const { w, Rc: R, k, halo, signed, inside, rl, ul, den, ell, en, res, fieldScale, strength, shift, start } = c;
+  const kR = Math.min(k * R, halo);
   const ub = 1 / k;
   const amp = 0.25 * strength;
   const period = 2 * res;
@@ -615,7 +637,8 @@ export function regionCoverRows(c: RegionCloud, y0: number, y1: number, out: Uin
          경계에서 두 셈이 같은 값(1/k)이라 이어진다 */
       const d = signed[i] - shift;
       // 안쪽은 그 자리 굵기로 (`localThick` 의 ★★주)
-      let u = inside[i] ? (rl[i] + d) / krl[i] : d <= 0 ? (R + d) / kR : ub + d / halo;
+      // ★흐림이 모서리 안쪽에 남긴 양수(둥글리기)는 전처럼 굵기 전체로 나눈다. 곧은 변 안쪽(음수)만 자락 길이로 자른다
+      let u = inside[i] ? ul[i] + d / (d < 0 ? den[i] : rl[i] / ul[i]) : d <= 0 ? ub + d / kR : ub + d / halo;
       if (ell && ell[i] > u) u = ell[i];
       // 노이즈로도 못 넘는 자리는 셈을 건너뛴다 — 깊은 속은 100%, 먼 밖은 0
       if (u >= FADE_END + amp + 0.01) { out[i] = 0; continue; }
