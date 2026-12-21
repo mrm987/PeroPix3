@@ -246,6 +246,7 @@ export class CensorRenderer {
       this.steamGroups.clear();
       this.blobs.clear();
       this.jobs.clear();
+      this.alphaCvs.clear();
       return;
     }
 
@@ -263,6 +264,7 @@ export class CensorRenderer {
     const groups = byMethod(boxes);
     const extra = byMethod(overlay);
     const used = new Set<string>();
+    const masked = new Set<string>();
     for (const how of new Set([...groups.keys(), ...extra.keys()])) {
       const list = groups.get(how) ?? [];
       const ov = extra.get(how) ?? [];
@@ -271,12 +273,16 @@ export class CensorRenderer {
         // ★이번 획의 델타는 제 열쇠로 따로 — 본 덩어리의 캐시를 건드리지 않는다
         if (ov.length) for (const k of this.drawSteam(ctx, ov, s, scale, true, false, "ov|", mask)) used.add(k);
       }
-      else if (mask) this.drawMasked(ctx, how, mask, s, scale, W, H, scene.dirty);
+      else if (mask) { this.drawMasked(ctx, how, mask, s, scale, W, H, scene.dirty); masked.add(how); }
     }
     // 이번에 안 쓴 덩어리·무리(모양이 바뀐 것의 옛 열쇠·끝난 획의 델타)는 버린다 — 굽던 작업도 함께
     for (const k of this.steamGroups.keys()) if (!used.has(k)) this.steamGroups.delete(k);
     for (const k of this.blobs.keys()) if (!used.has(k)) this.blobs.delete(k);
     for (const k of this.jobs.keys()) if (!used.has(k)) this.jobs.delete(k);
+    /* ★★이번에 안 그린 방식의 알파 판도 버린다 (사용자 제보 2026-12-21: 칠한 덩어리를 우클릭으로 지운 후
+       다시 칠하면 지운 덩어리가 다시 보였다). 안 그린 동안 비트맵이 바뀐 것을 판이 모르므로, 다음 획이
+       손댄 사각형만 다시 쓰면 그 밖에 남은 옛 픽셀이 `bounds`(줄지 않는다) 안에서 그대로 그려진다. */
+    for (const k of this.alphaCvs.keys()) if (!masked.has(k)) this.alphaCvs.delete(k);
   }
 
   // ── 재료 ──────────────────────────────────────────────────
@@ -364,7 +370,7 @@ export class CensorRenderer {
          안에 있으므로 덮어쓰기(putImageData)로 함께 지워진다. */
     const v = methodIndex(how);
     const b = mask.bounds;
-    if (rectEmpty(b)) return;
+    if (rectEmpty(b)) { this.alphaCvs.delete(how); return; }
     let ent = this.alphaCvs.get(how);
     if (!ent || ent.cv.width !== mask.w || ent.cv.height !== mask.h) {
       ent = { cv: c2d(mask.w, mask.h), mask: null, rev: -1 };
