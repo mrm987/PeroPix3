@@ -1490,7 +1490,7 @@ export const ko: Dict = {
     /** 통과한 씬을 격자에서 접는다 (`useUi.reviewFoldOk`) */
     foldOk: "통과 접기",
     /** 이 탭(씬 그룹 전부)의 통과 이미지를 자동검열의 「검열 전」에 담는다 (`ReviewGrid` 의 필터 줄) */
-    toCensor: "자동검열",
+    toCensor: "통과 {n}장 검열하기",
     toCensorHint: "이 탭의 통과 이미지를 자동검열로 보내기",
     /** 씬 하나를 손으로 접고 편다 (검수 카드 머리의 버튼) */
     foldScene: "접기",

@@ -782,9 +782,7 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
             onClick={() => void toCensor()}
             style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, opacity: passed.length ? 1 : 0.35 }}
           >
-            {Icon.check13}
-            {t("review.toCensor")}
-            <small style={{ opacity: 0.7 }}>{passed.length}</small>
+            {t("review.toCensor", { n: passed.length })}
           </button>
           <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <span>
