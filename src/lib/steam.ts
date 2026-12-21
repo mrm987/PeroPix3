@@ -446,6 +446,10 @@ export type RegionCloud = {
   signed: Float32Array;
   /** 칠한 픽셀(1) — 안과 밖의 셈을 가른다. ★흐린 안쪽 값은 모서리에서 양수가 될 수 있어 부호로는 못 가른다 */
   inside: Uint8Array;
+  /** 안쪽 픽셀의 **그 자리 굵기의 반** (격자 px, 1 ~ `Rc`). `localThick` 의 ★★주 */
+  rl: Float32Array;
+  /** 안쪽 픽셀의 덮임 셈 분모 `cloudScale(2·rl) · rl` */
+  krl: Float32Array;
   /** 상자 모양이면 v2 타원의 덮임 셈(u = 타원 거리 / k), 아니면 null — 셈한 u 와 둘 중 큰 쪽을 쓴다 */
   ell: Float32Array | null;
   /** 가장자리 노이즈 밭 (`noiseField` 의 `en`, res×res) — 판과 같은 밭을 읽는다 */
@@ -460,6 +464,42 @@ export type RegionCloud = {
   /** 알파 경사 시작점 (`fadeStartOf`) */
   start: number;
 };
+
+/** 한 줄의 이동 최대 (창 반지름 `r`, 양 끝은 창을 자른다). 단조 큐라 픽셀당 상수 비용이다 */
+function maxLine(src: Float32Array, n: number, r: number, out: Float32Array, q: Int32Array) {
+  let head = 0, tail = 0, next = 0;
+  for (let i = 0; i < n; i++) {
+    for (; next < n && next <= i + r; next++) {
+      while (tail > head && src[q[tail - 1]] <= src[next]) tail--;
+      q[tail++] = next;
+    }
+    while (q[head] < i - r) head++;
+    out[i] = src[q[head]];
+  }
+}
+
+/** ★★**그 자리의 굵기** (사용자 제보 2026-12-21: 스팀으로 많이 칠한 후 거기서 뻗은 붓 자국은 테두리만 칠해지고
+ *  속이 비었다). 굵기를 덩어리 하나에 하나로 두면, 두꺼운 칠에 붙은 가는 획도 그 굵기로 재게 된다. 흐림(σ = 굵기/2)이
+ *  가는 획의 속을 밖과 섞어 양수로 만들고, 덮임 셈의 분모도 커져서 획 속이 경계 밖 자락보다 옅어진다.
+ *  그래서 픽셀마다 **반지름 `Rc` 창 안의 가장 깊은 안거리**를 그 자리 굵기로 쓴다. 한 가지 굵기로 된 모양(따로 그은 획 ·
+ *  원 · 상자 · 상한보다 두꺼운 칠)은 어느 픽셀이든 창 안에 가장 깊은 픽셀이 있어 전과 같은 값(`Rc`)이 된다. */
+function localThick(depth: Float32Array, w: number, h: number, r: number, cap: number): Float32Array {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  const n = Math.max(w, h);
+  const line = new Float32Array(n), res = new Float32Array(n), q = new Int32Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) line[x] = depth[y * w + x];
+    maxLine(line, w, r, res, q);
+    for (let x = 0; x < w; x++) tmp[y * w + x] = res[x];
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) line[y] = tmp[y * w + x];
+    maxLine(line, h, r, res, q);
+    for (let y = 0; y < h; y++) out[y * w + x] = Math.max(1, Math.min(cap, res[y]));
+  }
+  return out;
+}
 
 /** 영역 구름 준비 — 거리장을 만들고 굵기를 잰다. `inside` 는 격자에서 칠해진 픽셀(1).
  *  `thickPx` 를 주면 굵기의 반을 그 값으로 못 박는다 (격자 px). 안 주면 안쪽 거리의 최대 */
@@ -480,14 +520,44 @@ export function prepRegion(
   // ★속은 상한으로 자른 굵기로 잰다 (`THICK_CAP`). 흐림 · 상자 타원 · 배율 · 노이즈 파장이 모두 이 값을 쓴다.
   //   경계 밖 자락은 굵기와 상관없다 (`HALO_R`)
   const Rc = Math.max(1, capThick(R, gridPerImage));
+  const depth = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) if (inside[i]) depth[i] = Math.sqrt(dIn[i]);
+  const rl = localThick(depth, w, h, Math.ceil(Rc), Rc);
   /* ★★거리장의 등고선 모서리를 둥글린다 (사용자 지적 2026-09-06: *"박스는 X 자로 줄어들어. 대각선 부분만 좀 더
      진하게 남아 있음"*). 상자 안쪽 거리는 「가장 가까운 변까지」라 등고선이 모서리가 뾰족한 작은 사각형들이고,
      같은 반지름의 원으로 보면 대각선 쪽이 더 깊어 속이 X 자로 남는다. 부호 있는 거리장을 굵기의 반(σ = R/2)
      으로 흐리면 등고선의 모서리가 둥글어져 상자도 원처럼 줄어든다. 곧은 변에서는 값이 그대로다 (경계 0 유지). */
+  let minRl = Rc;
+  for (let i = 0; i < w * h; i++) if (inside[i] && rl[i] < minRl) minRl = rl[i];
+  const raw = minRl < Rc ? signed.slice() : null;
   blurField(signed, w, h, Rc / 2);
   // ★밖은 흐리지 않은 **실제 거리**로 되돌린다 — 경계 밖 자락은 칠한 경계까지의 거리만으로 정한다 (`HALO_R`).
   //   흐린 값은 둥근 영역의 밖에서 거리를 부풀려(볼록한 꼴) 같은 바깥 경계라도 굵기마다 자락이 달라졌다
   for (let i = 0; i < w * h; i++) if (!inside[i]) signed[i] = Math.sqrt(dOut[i]);
+  /* ★안쪽은 그 자리 굵기로 흐린 값을 쓴다 (σ = rl/2, `localThick` 의 ★★주). σ 를 반씩 줄인 판 몇 장과 흐리지 않은 판(σ 0)을
+     만들어 두고, 픽셀마다 앞뒤 두 장 사이를 σ 로 잇는다. 굵기가 하나뿐인 모양은 판이 한 장이라 전과 같다 */
+  if (raw) {
+    const sig = [Rc / 2];
+    const lv = [signed];
+    for (let s = Rc / 4; s >= 1 && sig[sig.length - 1] > minRl / 2; s /= 2) {
+      const b = raw.slice();
+      blurField(b, w, h, s);
+      sig.push(s);
+      lv.push(b);
+    }
+    sig.push(0);
+    lv.push(raw);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i] || rl[i] >= Rc) continue;
+      const st = rl[i] / 2;
+      let j = 0;
+      while (j < sig.length - 2 && sig[j + 1] > st) j++;
+      const t = (st - sig[j + 1]) / (sig[j] - sig[j + 1]);
+      signed[i] = lv[j + 1][i] + (lv[j][i] - lv[j + 1][i]) * Math.max(0, Math.min(1, t));
+    }
+  }
+  const krl = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) if (inside[i]) krl[i] = cloudScale((2 * rl[i]) / gridPerImage) * rl[i];
   const k = cloudScale((2 * Rc) / gridPerImage);
   /* ★★**상자 모양이면 v2 타원 거리를 겹친다** (둘 중 큰 쪽). 흐림만으로는 정사각형의 속이 여전히 대각선 쪽이
      더 깊었고(같은 반지름에서 축 117 : 대각선 136), 흐림을 굵기만큼 키우면 변의 덮임이 떨어졌다(255 → 223).
@@ -525,12 +595,12 @@ export function prepRegion(
   const res = 256;
   const field = noiseField(seed, feather, res);
   const halo = haloScale() * HALO_R * gridPerImage;
-  return { w, h, R, Rc, k, halo, signed, inside, ell, en: field.en, res, fieldScale: ((res / 2) * ff) / ns, strength, shift, start };
+  return { w, h, R, Rc, k, halo, signed, inside, rl, krl, ell, en: field.en, res, fieldScale: ((res / 2) * ff) / ns, strength, shift, start };
 }
 
 /** 줄 `y0..y1` 의 덮임을 채운다 (배경 굽기가 몇 줄씩 나눠 부른다). `out` 은 `w*h` */
 export function regionCoverRows(c: RegionCloud, y0: number, y1: number, out: Uint8Array) {
-  const { w, Rc: R, k, halo, signed, inside, ell, en, res, fieldScale, strength, shift, start } = c;
+  const { w, Rc: R, k, halo, signed, inside, rl, krl, ell, en, res, fieldScale, strength, shift, start } = c;
   const kR = k * R;
   const ub = 1 / k;
   const amp = 0.25 * strength;
@@ -544,7 +614,8 @@ export function regionCoverRows(c: RegionCloud, y0: number, y1: number, out: Uin
       /* 안은 굵기로 (가운데 0 · 경계 1/k), 밖은 경계에서 이어 **경계까지의 거리**로 (`HALO_R` 의 ★★주).
          경계에서 두 셈이 같은 값(1/k)이라 이어진다 */
       const d = signed[i] - shift;
-      let u = inside[i] || d <= 0 ? (R + d) / kR : ub + d / halo;
+      // 안쪽은 그 자리 굵기로 (`localThick` 의 ★★주)
+      let u = inside[i] ? (rl[i] + d) / krl[i] : d <= 0 ? (R + d) / kR : ub + d / halo;
       if (ell && ell[i] > u) u = ell[i];
       // 노이즈로도 못 넘는 자리는 셈을 건너뛴다 — 깊은 속은 100%, 먼 밖은 0
       if (u >= FADE_END + amp + 0.01) { out[i] = 0; continue; }
