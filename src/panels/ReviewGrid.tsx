@@ -724,6 +724,16 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           )}
         </div>
         <div style={{ marginLeft: "auto", minWidth: 0, display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 4, rowGap: 6, fontSize: "var(--text-xs)", color: "var(--ink-dim)", whiteSpace: "nowrap" }}>
+          {/* 검열하기는 이 묶음의 맨 왼쪽이다 (사용자 지시 2026-12-21). ★뒤에 구분선을 넣지 않는다: 그 폭만큼 1440px 창에서 줄 끝 버튼이 셋째 줄로 넘어갔다 */}
+          <button
+            data-review-censor
+            data-tip={t("review.toCensorHint")}
+            disabled={!passed.length}
+            onClick={() => void toCensor()}
+            style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, opacity: passed.length ? 1 : 0.35 }}
+          >
+            {t("review.toCensor", { n: passed.length })}
+          </button>
           {okPreviews.length > 0 && (
             <>
               <button
@@ -774,15 +784,6 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
           >
             {Icon.trash}
             {t("review.dropRest")}
-          </button>
-          <button
-            data-review-censor
-            data-tip={t("review.toCensorHint")}
-            disabled={!passed.length}
-            onClick={() => void toCensor()}
-            style={{ ...chip(false), display: "inline-flex", alignItems: "center", gap: 5, opacity: passed.length ? 1 : 0.35 }}
-          >
-            {t("review.toCensor", { n: passed.length })}
           </button>
           <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <span>
