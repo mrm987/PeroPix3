@@ -738,16 +738,9 @@ export function ReviewGrid({ actions }: { actions: (lb: LbProps) => React.ReactN
               <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
             </>
           )}
-          <button
-            data-review-fold-ok
-            data-on={foldOk ? "" : undefined}
-            data-tip={t("review.foldOkHint")}
-            onClick={() => useUi.getState().setReviewFoldOk(!foldOk)}
-            style={{ ...chip(foldOk), display: "inline-flex", alignItems: "center", gap: 5 }}
-          >
-            {Icon.check13}
+          <button data-review-fold-ok data-on={foldOk ? "" : undefined} onClick={() => useUi.getState().setReviewFoldOk(!foldOk)} style={chip(foldOk)}>
             {t("review.foldOk")}
-            <small style={{ opacity: 0.7 }}>{okN}</small>
+            <small style={{ marginLeft: 3, opacity: 0.7 }}>{okN}</small>
           </button>
           <span style={{ width: 1, height: 16, background: "var(--line)", margin: "0 6px", flexShrink: 0 }} />
           <button
@@ -1523,7 +1516,7 @@ function JudgeButtons(p: { pass: boolean; redo: boolean; noPass?: boolean; noRed
   const t = useI18n((s) => s.t);
   const btn = (v: "ok" | "redo", label: string, key: string, lit: boolean, disabled: boolean | undefined, run: () => void) => {
     const col = v === "ok" ? "var(--ok)" : "var(--err)";
-    // ★아이콘은 필터 줄의 일괄 버튼과 같은 것이다 (사용자 지시 2026-12-21: 버튼 글을 줄이고 아이콘으로 잇는다)
+    // ★아이콘은 필터 줄의 일괄 버튼과 같은 것이다 (사용자 지시 2026-12-21)
     const icon = v === "ok" ? Icon.check13 : Icon.retry13;
     return (
       <button
