@@ -39,6 +39,9 @@ const WHITE_R = 22;
 const WHITE_EDGE = 14;
 /** 찍는 자리 후보의 격자 간격 (원본 px) */
 const LATTICE = 4;
+/** 간격에 한 번 더 곱한다. 시안은 칠한 픽셀 전부를 후보로 두어 자리가 끝까지 찼고, 4px 격자 후보는 그보다 덜 차서
+ *  장 수가 6% 적고 김이 옅었다 (그림 넷 평균, 2026-12-22). 후보를 1px 로 늘리면 넓은 곳에서 300ms 가 들어, 간격을 줄여 시안의 장 수에 맞춘다 */
+const LATTICE_PACK = 0.96;
 /** 김이 칠한 경계 밖으로 닿을 수 있는 거리 (원본 px). 김 그림의 대각선 반 × 가장 큰 배율보다 조금 넉넉하다 */
 export const STEAM2_REACH = 112;
 
@@ -171,7 +174,7 @@ export function steam2Puffs(reg: Steam2Region, m: GridMap): Puff[] {
     for (const c of cands) {
       const edge = c.d <= BAND * c.r;
       if ((pass === 0) !== edge) continue;
-      const sp = (pass === 0 ? GAP_EDGE : GAP_IN) * gapOf(c.r);
+      const sp = (pass === 0 ? GAP_EDGE : GAP_IN) * gapOf(c.r) * LATTICE_PACK;
       const bx = Math.floor(c.x / B), by = Math.floor(c.y / B);
       let near = false;
       for (let yy = by - 1; yy <= by + 1 && !near; yy++) {
