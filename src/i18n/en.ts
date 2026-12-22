@@ -1241,6 +1241,7 @@ export const en = {
     floorHint: "This only filters what you see. What gets covered is set by the per class thresholds above.",
     method: "Censor method",
     m_steam: "Steam",
+    m_steam2: "Steam 2",
     m_mosaic: "Mosaic",
     m_blur: "Blur",
     m_black: "Black",

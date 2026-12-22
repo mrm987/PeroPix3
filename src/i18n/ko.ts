@@ -1269,6 +1269,7 @@ export const ko: Dict = {
     floorHint: "보이는 것만 거릅니다. 실제로 가릴지는 위의 종류별 문턱이 정합니다.",
     method: "검열 방식",
     m_steam: "스팀",
+    m_steam2: "스팀2",
     m_mosaic: "모자이크",
     m_blur: "흐리기",
     m_black: "검정",

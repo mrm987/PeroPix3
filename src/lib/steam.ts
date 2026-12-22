@@ -485,7 +485,7 @@ function maxLine(src: Float32Array, n: number, r: number, out: Float32Array, q: 
  *  가는 획의 속을 밖과 섞어 양수로 만들고, 덮임 셈의 분모도 커져서 획 속이 경계 밖 자락보다 옅어진다.
  *  그래서 픽셀마다 **반지름 `Rc` 창 안의 가장 깊은 안거리**를 그 자리 굵기로 쓴다. 한 가지 굵기로 된 모양(따로 그은 획 ·
  *  원 · 상자 · 상한보다 두꺼운 칠)은 어느 픽셀이든 창 안에 가장 깊은 픽셀이 있어 전과 같은 값(`Rc`)이 된다. */
-function localThick(depth: Float32Array, w: number, h: number, r: number, cap: number): Float32Array {
+export function localThick(depth: Float32Array, w: number, h: number, r: number, cap: number): Float32Array {
   const tmp = new Float32Array(w * h);
   const out = new Float32Array(w * h);
   const n = Math.max(w, h);

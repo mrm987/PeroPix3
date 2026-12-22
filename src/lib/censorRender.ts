@@ -20,6 +20,10 @@ import { makeNoise } from "./noise.ts";
 import { methodIndex, rectEmpty, type Mask, type Rect } from "./censorMask.ts";
 import { drawBlurred } from "./canvasFilter.ts";
 import type { RegionCloud } from "./steam.ts";
+import {
+  pushPull, STEAM2_REACH, steam2Puffs, steam2Ready, steam2Region, steam2Stamp, steam2Tex, whiteMix,
+  type GridMap, type Puff, type Steam2Region,
+} from "./steam2.ts";
 
 /** 한 장에 그릴 것. ★★두 갈래다 (`censorMask` 머리의 ★★주): 스팀은 **사각형 목록**으로(비트맵을 8px
  *  격자로 줄여 덮은 것), 나머지 방식은 **비트맵 그대로** 마스크로 쓴다. 어느 방식이 있는지는 `boxes` 가
@@ -67,6 +71,9 @@ const STEAM_WORK = 340;
 /** ★★**끄는 동안**의 해상도. 손을 떼면 위 값으로 한 번 더 굽는다 — 이 앱이 한 번 겪은
  *  문제라(2026-08-23 「반응성이 매우 안 좋음」) 매 프레임 40ms 를 태울 수 없다. */
 const STEAM_WORK_QUICK = 170;
+/** 스팀2 의 작업 해상도 (긴 변). 김 그림의 결이 보여야 해서 스팀보다 크다. 끄는 동안은 아래 값 */
+const STEAM2_WORK = 720;
+const STEAM2_WORK_QUICK = 240;
 
 const c2d = (w: number, h: number) => {
   const cv = document.createElement("canvas");
@@ -125,13 +132,22 @@ function rankAlpha(
 }
 
 /** 구름 무리 한 장 (화면에 붙이는 캔버스). `full` 이 거짓이면 아직 저해상도 덮임이 섞여 있다 */
-type SteamEntry = { cv: HTMLCanvasElement; x: number; y: number; w: number; h: number; full: boolean };
+type SteamEntry = {
+  cv: HTMLCanvasElement; x: number; y: number; w: number; h: number; full: boolean;
+  /** 스팀2 의 메운 바탕 (불투명). 칠한 픽셀만 남기는 것은 `drawSteam2` 다 */
+  fill?: HTMLCanvasElement;
+};
 type SteamItem = { b: RenderBox; cx: number; cy: number; w: number; h: number; rot: number };
 /** 칠 덩어리 하나의 **덮임** — 작업 격자. 상자 하나면 v2 판을, 자유 영역이면 거리 구름을 여기 쌓는다 */
 type BlobEntry = {
   x0: number; y0: number; W: number; H: number; k: number; gw: number; gh: number; sx: number; sy: number;
   cover: Uint8Array; full: boolean;
+  /** 스팀2: 메운 바탕의 색 (RGB) 과 섞을 흰색의 비율. 밝기는 색을 입힐 때 정한다 */
+  fill?: Float32Array;
+  white?: Float32Array;
 };
+/** 스팀2 덩어리 하나를 그릴 것: 색을 입힌 캔버스와, 메운 바탕을 남길 사각형 (그 덩어리의 조각들) */
+type Steam2Part = { e: SteamEntry; clip: number[][] };
 /** 덩어리 굽기 한 판 — `step()` 을 되풀이 부르면 몇 ms 씩 나눠 굽는다 (끝나면 true). 상자 하나는 판 한 장,
  *  자유 영역은 거리장 만들기 → 줄 묶음마다 덮임 */
 type BlobBake = { entry: BlobEntry; step: () => boolean; pieces: number };
@@ -182,10 +198,16 @@ export class CensorRenderer {
   /** 원본 크기의 RGBA (`pixels`) — 처음 부를 때 한 번 그려 들고 있다 */
   private rgba: Uint8ClampedArray | null = null;
 
+  /** 스팀2 의 메운 바탕을 모아 그리는 판 (화면 크기) */
+  private fillCv: HTMLCanvasElement | null = null;
+  /** 김 그림을 기다리는 중인가 (다 오면 한 번 다시 굽는다) */
+  private texWait = false;
+
   constructor(src: Src, w?: number, h?: number) {
     this.src = src;
     this.w = w ?? src.width;
     this.h = h ?? src.height;
+    void steam2Ready();
   }
 
   /** 그림 원본 크기의 RGBA — 페인트통의 「그림 색으로 채우기」가 읽는다 (`censorMask.floodPaintColor`).
@@ -268,10 +290,16 @@ export class CensorRenderer {
     for (const how of new Set([...groups.keys(), ...extra.keys()])) {
       const list = groups.get(how) ?? [];
       const ov = extra.get(how) ?? [];
-      if (how === "steam") {
-        for (const k of this.drawSteam(ctx, list, s, scale, quick, sync, "", mask)) used.add(k);
+      if (how === "steam" || how === "steam2") {
+        // ★스팀2 는 메운 바탕을 먼저 깔고 김을 얹어야 해서, 덩어리를 모았다가 `drawSteam2` 가 그린다
+        const parts: Steam2Part[] | undefined = how === "steam2" ? [] : undefined;
+        for (const k of this.drawSteam(ctx, list, s, scale, quick, sync, "", mask, how, parts)) used.add(k);
         // ★이번 획의 델타는 제 열쇠로 따로 — 본 덩어리의 캐시를 건드리지 않는다
-        if (ov.length) for (const k of this.drawSteam(ctx, ov, s, scale, true, false, "ov|", mask)) used.add(k);
+        if (ov.length) for (const k of this.drawSteam(ctx, ov, s, scale, true, false, "ov|", mask, how, parts)) used.add(k);
+        if (parts) {
+          this.drawSteam2(ctx, parts, mask, s, scale, W, H, scene.dirty);
+          if (mask) masked.add(how);
+        }
       }
       else if (mask) { this.drawMasked(ctx, how, mask, s, scale, W, H, scene.dirty); masked.add(how); }
     }
@@ -324,9 +352,10 @@ export class CensorRenderer {
 
   // ── 모양 ──────────────────────────────────────────────────
 
+  /** `material` 을 주면 그것을 재료로 쓴다 (스팀2 의 메운 바탕). 없으면 방식의 재료 (`layer`) */
   private drawMasked(
     ctx: CanvasRenderingContext2D, how: string, mask: Mask,
-    s: CoverSettings, scale: number, W: number, H: number, dirty?: Rect,
+    s: CoverSettings, scale: number, W: number, H: number, dirty?: Rect, material?: HTMLCanvasElement,
   ) {
     const feather = s.feather * scale;
     /* ★「범위」와 「부드럽게」의 테두리 넓히기를 **한 번의 팽창·침식**으로 (`dilateAlpha`·`erodeAlpha`).
@@ -449,7 +478,7 @@ export class CensorRenderer {
     else cg.drawImage(pad, 0, 0);
     // 마스크가 남긴 자리에만 재료를 남긴다 (재료는 그림 자리에만 — 여백은 어차피 잘려 나간다)
     cg.globalCompositeOperation = "source-in";
-    cg.drawImage(this.layer(how, s, scale, W, H), m, m);
+    cg.drawImage(material ?? this.layer(how, s, scale, W, H), m, m);
     cg.globalCompositeOperation = "source-over";
 
     // ★모자이크의 「진하기」는 재료를 옅게 얹는 것이다 (파이썬도 마스크에 곱했다)
@@ -489,9 +518,11 @@ export class CensorRenderer {
    *    몇 ms 씩 한가한 틈에 굽는다. 다 구워지면 `onReady` 로 무대가 다시 그려 바꿔 끼운다.
    *    저장(`renderFull`)만 동기(`sync`)로 굽는다.
    */
+  /** `how` 가 스팀2 면 같은 덩어리 · 굽기 경로를 지나되 덮임을 `prepBlob2` 가 만들고, 그리지 않고 `out` 에 모은다 */
   private drawSteam(
     ctx: CanvasRenderingContext2D, list: RenderBox[], s: CoverSettings, scale: number,
     quick: boolean, sync: boolean, prefix: string, mask: Mask | null,
+    how = "steam", out?: Steam2Part[],
   ): Set<string> {
     const used = new Set<string>();
     const live = list.filter((b) => b.box[2] > b.box[0] && b.box[3] > b.box[1]);
@@ -536,22 +567,25 @@ export class CensorRenderer {
     // ① 칠 덩어리 — 사각형이 닿는 조각끼리 (1px 틈까지). 거리 구름을 만드는 느린 일은 덩어리 열쇠로 캐시한다
     const blobOf = new Map<number, string>();       // 조각 → 덩어리 열쇠
     const groupsHead = new Map<string, number>();   // 덩어리 열쇠 → 첫 조각 (씨앗은 여기서 딴다)
+    const members = new Map<string, number[]>();    // 덩어리 열쇠 → 조각들 (스팀2 의 메운 바탕을 남길 자리)
+    const tag = how === "steam2" ? "s2|" : "";
     let quickBaked = 0, syncBaked = 0, scheduled = 0;
     const t0 = performance.now();
     for (const idx of union(boxes, 1).values()) {
-      const key = prefix + "b|" + this.steamKey(idx.map((i) => live[i]), s, scale);
+      const key = prefix + tag + "b|" + this.steamKey(idx.map((i) => live[i]), s, scale);
       used.add(key);
       for (const i of idx) blobOf.set(i, key);
       groupsHead.set(key, idx[0]);
+      members.set(key, idx);
       const gItems = idx.map((i) => items[i]);
       let e = this.blobs.get(key);
       if (sync) {
-        if (!e || !e.full) { e = this.bakeBlob(gItems, s, scale, false, mask); this.blobs.set(key, e); syncBaked++; }
+        if (!e || !e.full) { e = this.bakeBlob(gItems, s, scale, false, mask, how); this.blobs.set(key, e); syncBaked++; }
       } else {
         // ★없으면 우선 저해상도로 바로 — 끄는 동안이든 손을 뗀 직후든 화면이 비지 않게
-        if (!e) { e = this.bakeBlob(gItems, s, scale, true, mask); this.blobs.set(key, e); quickBaked++; }
+        if (!e) { e = this.bakeBlob(gItems, s, scale, true, mask, how); this.blobs.set(key, e); quickBaked++; }
         // ★손을 뗐는데 제 해상도가 아니면 뒤에서 굽는다 (이미 굽고 있으면 그대로)
-        if (!quick && !e.full && !this.jobs.has(key)) { this.startBake(key, gItems, s, scale, mask); scheduled++; }
+        if (!quick && !e.full && !this.jobs.has(key)) { this.startBake(key, gItems, s, scale, mask, how); scheduled++; }
       }
     }
 
@@ -559,16 +593,17 @@ export class CensorRenderer {
     let composed = 0;
     for (const [i, blobKey] of blobOf) {
       if (i !== groupsHead.get(blobKey)) continue;      // 덩어리의 첫 조각에서 한 번만
-      const key = prefix + "g|" + blobKey + `|${s.expand}|${s.steamBright}|${s.steamAlpha}`;
+      const key = prefix + tag + "g|" + blobKey + `|${s.expand}|${s.steamBright}|${s.steamAlpha}`;
       used.add(key);
       const part = this.blobs.get(blobKey)!;
       let e = this.steamGroups.get(key);
       if (!e || (!e.full && part.full)) {
-        e = this.composite(items[i], part, s, scale);
+        e = part.fill ? this.composite2(part, s) : this.composite(items[i], part, s, scale);
         this.steamGroups.set(key, e);
         composed++;
       }
-      ctx.drawImage(e.cv, e.x, e.y, e.w, e.h);
+      if (out) out.push({ e, clip: members.get(blobKey)!.map((j) => boxes[j]) });
+      else ctx.drawImage(e.cv, e.x, e.y, e.w, e.h);
     }
     if (!quick && !sync && !prefix) {
       console.info(`[censor] 손 뗌: 칠 덩어리 ${groupsHead.size} (조각 ${items.length}) — 저해상도 즉시 ${quickBaked}, 뒤에서 제 해상도 예약 ${scheduled}, 색 입히기 ${composed}, ${(performance.now() - t0).toFixed(0)}ms`);
@@ -577,7 +612,7 @@ export class CensorRenderer {
   }
 
   /** 뒤에서 굽는 작업 — 몇 ms 씩 나눠, 한가한 틈마다 한 걸음. 다 되면 바꿔 끼우고 `onReady` */
-  private startBake(key: string, gItems: SteamItem[], s: CoverSettings, scale: number, mask: Mask | null) {
+  private startBake(key: string, gItems: SteamItem[], s: CoverSettings, scale: number, mask: Mask | null, how: string) {
     const job = {};
     this.jobs.set(key, job);
     const started = performance.now();
@@ -588,7 +623,7 @@ export class CensorRenderer {
       if (this.jobs.get(key) !== job) return;
       const t0 = performance.now();
       if (!bake) {
-        bake = this.prepBlob(gItems, s, scale, false, mask);
+        bake = this.prepBlob(gItems, s, scale, false, mask, how);
       } else {
         // 한 걸음에 8ms 까지만 — 입력·프레임 사이에 끼어도 안 걸리게
         let done = false;
@@ -609,14 +644,15 @@ export class CensorRenderer {
   }
 
   /** 칠 덩어리 하나를 **한 번에** 굽는다 (끄는 동안의 저해상도, 저장) */
-  private bakeBlob(gItems: SteamItem[], s: CoverSettings, scale: number, quick: boolean, mask: Mask | null): BlobEntry {
-    const bake = this.prepBlob(gItems, s, scale, quick, mask);
+  private bakeBlob(gItems: SteamItem[], s: CoverSettings, scale: number, quick: boolean, mask: Mask | null, how: string): BlobEntry {
+    const bake = this.prepBlob(gItems, s, scale, quick, mask, how);
     while (!bake.step()) { /* 끝까지 */ }
     return bake.entry;
   }
 
   /** 굽기 준비 — 격자에 칠한 픽셀을 찍고(마스크 표본, 없으면 조각 사각형), 거리장으로 굵기를 재고, 줄 묶음마다 덮임 */
-  private prepBlob(gItems: SteamItem[], s: CoverSettings, scale: number, quick: boolean, mask: Mask | null): BlobBake {
+  private prepBlob(gItems: SteamItem[], s: CoverSettings, scale: number, quick: boolean, mask: Mask | null, how: string): BlobBake {
+    if (how === "steam2") return this.prepBlob2(gItems, s, scale, quick, mask);
     // 영역의 화면 사각형 (양수 「범위」는 조각 크기에 이미 들어 있다 — 여기서는 원래 상자로 되돌린다)
     const ex = Math.max(0, s.expand) * scale;
     const boxes = gItems.map((it) => [it.cx - it.w / 2 + ex, it.cy - it.h / 2 + ex, it.cx + it.w / 2 - ex, it.cy + it.h / 2 - ex]);
@@ -698,6 +734,182 @@ export class CensorRenderer {
     return { cv, x: x0, y: y0, w: W, h: H, full: part.full };
   }
 
+  // ── 스팀2 (`steam2.ts`) ──────────────────────────────────────
+
+  /** 김 그림이 아직 안 왔으면, 오는 대로 한 번 다시 굽는다 */
+  private waitTex() {
+    if (this.texWait) return;
+    this.texWait = true;
+    void steam2Ready().then((t) => {
+      this.texWait = false;
+      if (!t) return;
+      this.invalidate();
+      this.onReady?.();
+    });
+  }
+
+  /** 스팀2 덩어리 굽기 — ① 격자에 칠한 곳 · 메울 곳 · 그림 색 ② 거리 · 김 자리 ③ 김 찍기 (몇 장씩) ④ 메우기 · 흰색 비율.
+   *  ★★메울 때 **칠한 픽셀은 어느 방식이든 읽지 않는다.** 격자 한 칸이 원본 여러 픽셀을 품으므로, 칠한 픽셀이 하나라도
+   *    든 칸은 모르는 칸으로 두고 한 칸 더 넓힌다 (줄여 그릴 때 이웃 픽셀이 섞인다). 그래야 칠한 곳의 원래 색이 바탕으로
+   *    새어 나오지 않는다 */
+  private prepBlob2(gItems: SteamItem[], s: CoverSettings, scale: number, quick: boolean, mask: Mask | null): BlobBake {
+    const ex = Math.max(0, s.expand) * scale;
+    const boxes = gItems.map((it) => [it.cx - it.w / 2 + ex, it.cy - it.h / 2 + ex, it.cx + it.w / 2 - ex, it.cy + it.h / 2 - ex]);
+    const rb = bboxOf(boxes);
+    const pad = Math.ceil(STEAM2_REACH * scale + ex + 2);
+    const x0 = rb.x0 - pad, y0 = rb.y0 - pad, W = rb.W + pad * 2, H = rb.H + pad * 2;
+    const kg = Math.min(1, (quick ? STEAM2_WORK_QUICK : STEAM2_WORK) / Math.max(W, H));
+    const gw = Math.max(8, Math.round(W * kg));
+    const gh = Math.max(8, Math.round(H * kg));
+    const sx = gw / W, sy = gh / H;
+    const entry: BlobEntry = { x0, y0, W, H, k: kg, gw, gh, sx, sy, cover: new Uint8Array(gw * gh), full: !quick };
+    const map: GridMap = { w: gw, h: gh, ox: x0 / scale, oy: y0 / scale, kx: sx * scale, ky: sy * scale };
+    const v = methodIndex("steam2");
+    const tex = steam2Tex();
+    if (!tex) this.waitTex();
+    const n = gw * gh;
+    let phase = 0, at = 0;
+    let inside = new Uint8Array(n);
+    let known = new Uint8Array(n);
+    let colors: Uint8ClampedArray | null = null;
+    let reg: Steam2Region | null = null;
+    let puffs: Puff[] = [];
+    const keep = new Float32Array(n).fill(1);
+    return {
+      entry, pieces: gItems.length,
+      step: () => {
+        if (phase === 0) {
+          // ① 이 덩어리의 칠한 곳 (상자 안이면서 스팀2 로 칠한 칸의 가운데)
+          for (const b of boxes) {
+            const gx0 = Math.max(0, Math.floor((b[0] - x0) * sx)), gx1 = Math.min(gw - 1, Math.ceil((b[2] - x0) * sx));
+            const gy0 = Math.max(0, Math.floor((b[1] - y0) * sy)), gy1 = Math.min(gh - 1, Math.ceil((b[3] - y0) * sy));
+            for (let gy = gy0; gy <= gy1; gy++) {
+              const iy = mask ? Math.min(mask.h - 1, Math.max(0, Math.floor((y0 + (gy + 0.5) / sy) / scale))) : 0;
+              for (let gx = gx0; gx <= gx1; gx++) {
+                if (!mask) { inside[gy * gw + gx] = 1; continue; }
+                const ix = Math.min(mask.w - 1, Math.max(0, Math.floor((x0 + (gx + 0.5) / sx) / scale)));
+                if (mask.cells[iy * mask.w + ix] === v) inside[gy * gw + gx] = 1;
+              }
+            }
+          }
+          // 「범위」는 칠한 곳을 넓히거나 깎는다 (격자 px)
+          const r = Math.abs(s.expand) * scale * kg;
+          if (r >= 0.5) {
+            const a = new Uint8Array(n);
+            for (let i = 0; i < n; i++) a[i] = inside[i] ? 255 : 0;
+            if (s.expand > 0) dilateAlpha(a, gw, gh, r); else erodeAlpha(a, gw, gh, r);
+            for (let i = 0; i < n; i++) inside[i] = a[i] >= 128 ? 1 : 0;
+          }
+          // 칠한 픽셀이 하나라도 든 칸 (방식은 안 가린다) → 한 칸 넓혀서 모르는 칸
+          const painted = new Uint8Array(n);
+          if (mask && !rectEmpty(mask.bounds)) {
+            const b = mask.bounds;
+            const ix0 = Math.max(b.x0, Math.floor(map.ox)), ix1 = Math.min(b.x1, Math.ceil(map.ox + gw / map.kx));
+            const iy0 = Math.max(b.y0, Math.floor(map.oy)), iy1 = Math.min(b.y1, Math.ceil(map.oy + gh / map.ky));
+            for (let iy = iy0; iy < iy1; iy++) {
+              const row = iy * mask.w;
+              const ga = Math.max(0, Math.floor((iy - map.oy) * map.ky)), gb = Math.min(gh - 1, Math.ceil((iy + 1 - map.oy) * map.ky) - 1);
+              for (let ix = ix0; ix < ix1; ix++) {
+                if (!mask.cells[row + ix]) continue;
+                const xa = Math.max(0, Math.floor((ix - map.ox) * map.kx)), xb = Math.min(gw - 1, Math.ceil((ix + 1 - map.ox) * map.kx) - 1);
+                for (let gy = ga; gy <= gb; gy++) painted.fill(1, gy * gw + xa, gy * gw + xb + 1);
+              }
+            }
+          }
+          for (let i = 0; i < n; i++) if (inside[i]) painted[i] = 1;
+          dilateAlpha(painted, gw, gh, 1);
+          // 그림 색 — 격자 크기로 줄여 읽는다. 그림 밖은 투명이라 모르는 칸이 된다
+          const cv = c2d(gw, gh);
+          const g = cv.getContext("2d", { willReadFrequently: true })!;
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = "high";
+          // ★원본 사각형을 그림 안으로 잘라서 준다 (밖으로 나간 사각형은 WKWebView 가 아예 안 그릴 수 있다)
+          const ax = Math.max(0, map.ox), ay = Math.max(0, map.oy);
+          const bx = Math.min(this.w, map.ox + gw / map.kx), by = Math.min(this.h, map.oy + gh / map.ky);
+          if (bx > ax && by > ay) {
+            g.drawImage(this.src, ax, ay, bx - ax, by - ay,
+              (ax - map.ox) * map.kx, (ay - map.oy) * map.ky, (bx - ax) * map.kx, (by - ay) * map.ky);
+          }
+          colors = g.getImageData(0, 0, gw, gh).data;
+          for (let i = 0; i < n; i++) known[i] = !painted[i] && colors[i * 4 + 3] === 255 ? 1 : 0;
+          phase = 1;
+          return false;
+        }
+        if (phase === 1) {
+          // ② 거리 · 굵기 · 김 자리
+          reg = steam2Region(inside, map);
+          puffs = tex ? steam2Puffs(reg, map) : [];
+          phase = 2;
+          return false;
+        }
+        if (phase === 2) {
+          // ③ 김 찍기 — 한 걸음에 몇 장씩
+          if (tex && at < puffs.length) { steam2Stamp(keep, map, puffs, at, at + 6, tex); at += 6; }
+          if (!tex || at >= puffs.length) phase = 3;
+          return false;
+        }
+        // ④ 메우기 · 흰색 비율 · 덮임
+        const fill = pushPull(colors!, known, gw, gh) ?? new Float32Array(n * 3).fill(255);
+        entry.fill = fill;
+        entry.white = whiteMix(reg!, map, gItems[0].b.seed);
+        for (let i = 0; i < n; i++) entry.cover[i] = Math.round((1 - keep[i]) * 255);
+        inside = known = new Uint8Array(0);
+        colors = null;
+        return true;
+      },
+    };
+  }
+
+  /** 스팀2 덩어리 캔버스 둘 — 김(밝기 · 진하기를 입힌 흰색)과 메운 바탕(밝기만큼의 흰색을 섞은 것, 불투명) */
+  private composite2(part: BlobEntry, s: CoverSettings): SteamEntry {
+    const { x0, y0, W, H, gw, gh, cover } = part;
+    const fill = part.fill!, white = part.white!;
+    const b = Math.min(100, Math.max(0, s.steamBright)) / 100;
+    const a = Math.min(100, Math.max(0, s.steamAlpha)) / 100;
+    const c = Math.round(255 * b);
+    const cv = c2d(gw, gh), fcv = c2d(gw, gh);
+    const g = cv.getContext("2d")!, fg = fcv.getContext("2d")!;
+    const img = g.createImageData(gw, gh), fimg = fg.createImageData(gw, gh);
+    const px = img.data, fp = fimg.data;
+    for (let i = 0, o = 0; i < gw * gh; i++, o += 4) {
+      px[o] = px[o + 1] = px[o + 2] = c;
+      px[o + 3] = cover[i] * a;
+      const wm = white[i];
+      for (let k = 0; k < 3; k++) { const f = fill[i * 3 + k]; fp[o + k] = f + (c - f) * wm; }
+      fp[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    fg.putImageData(fimg, 0, 0);
+    return { cv, fill: fcv, x: x0, y: y0, w: W, h: H, full: part.full };
+  }
+
+  /** 스팀2 를 그린다 — 메운 바탕을 덩어리의 조각 자리에만 모아 깔고, **칠한 픽셀만** 남긴 뒤 (`drawMasked` 에 재료로),
+   *  그 위에 김을 얹는다. 칠한 픽셀의 모양 · 「범위」· 「부드럽게」는 다른 방식과 같은 경로를 지난다 */
+  private drawSteam2(
+    ctx: CanvasRenderingContext2D, parts: Steam2Part[], mask: Mask | null,
+    s: CoverSettings, scale: number, W: number, H: number, dirty?: Rect,
+  ) {
+    if (mask) {
+      if (!this.fillCv || this.fillCv.width !== W || this.fillCv.height !== H) this.fillCv = c2d(W, H);
+      const g = this.fillCv.getContext("2d")!;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, W, H);
+      // 조각 사각형은 양수 「범위」가 이미 들어 있다. 「부드럽게」가 넓히고 흐리는 몫만 더 둔다
+      const more = Math.max(0, s.feather) * 1.5 * scale + 2;
+      for (const p of parts) {
+        if (!p.e.fill) continue;
+        g.save();
+        g.beginPath();
+        for (const r of p.clip) g.rect(r[0] - more, r[1] - more, r[2] - r[0] + more * 2, r[3] - r[1] + more * 2);
+        g.clip();
+        g.drawImage(p.e.fill, p.e.x, p.e.y, p.e.w, p.e.h);
+        g.restore();
+      }
+      this.drawMasked(ctx, "steam2", mask, s, scale, W, H, dirty, this.fillCv);
+    }
+    for (const p of parts) ctx.drawImage(p.e.cv, p.e.x, p.e.y, p.e.w, p.e.h);
+  }
+
   /** 저장용 — **원본 크기**로 한 장 굽는다. 화면에 쓰는 것과 같은 `draw` 를 지난다 */
   async renderFull(scene: Scene, s: CoverSettings, type = "image/png"): Promise<Blob> {
     const cv = c2d(this.w, this.h);
@@ -705,6 +917,8 @@ export class CensorRenderer {
     const one = new CensorRenderer(this.src, this.w, this.h);
     /* ★캐시를 물려주지 않는다 — 구름은 **그릴 크기에 매인 한 장**이라 화면용(축소)과
        저장용(원본 크기)이 다르다. 저장은 한 번뿐이라 다시 굽는 비용이 문제되지 않는다. */
+    // ★스팀2 의 김 그림이 와 있어야 한다 (못 오면 메운 바탕만 저장된다. 칠한 곳은 그래도 가려진다)
+    await steam2Ready();
     // ★저장은 **동기**로 — 뒤에서 굽는 길을 타면 저해상도가 저장된다
     one.draw(cv, scene, s, 1, true, false, true);
     return await new Promise<Blob>((ok, no) =>

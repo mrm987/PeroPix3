@@ -22,6 +22,12 @@ AGPL 물건을 더 느슨한 조건으로 재배포하는 꼴이 된다.
   안 찾아봤다 (사용자 판단, 2026-08-26). Ultralytics 계보면 AGPL 이 따라오는 것이 원칙이라
   더 강한 조건이 나올 여지는 낮지만, **확인한 사실은 아니다.**
 
+## 검열 스팀2 의 김 그림
+
+| 무엇 | 어디서 | 조건 |
+|---|---|---|
+| `public/steam2-cloud.png` (512×380 회색, 56KB) | OpenGameArt [Clouds with Transparency](https://opengameart.org/content/clouds-with-transparency) (WickedInsignia) 의 `FX_CloudAlpha01.png` 알파를 잘라 줄이고 2.5배 한 것 | **CC0** (그 페이지의 License 칸, 2026-12-22 확인) |
+
 ## 태그 사전
 
 | 무엇 | 어디서 | 조건 |

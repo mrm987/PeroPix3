@@ -26,7 +26,7 @@ import { SEEDS } from "./steam.ts";
 export const GRID = 8;
 
 /** 픽셀에 적는 방식 번호의 순서. ★번호는 **저장되지 않는다**(세션 안에서만) — 순서를 바꿔도 된다 */
-export const METHOD_IDS = ["steam", "mosaic", "blur", "black", "white", "color"] as const;
+export const METHOD_IDS = ["steam", "mosaic", "blur", "black", "white", "color", "steam2"] as const;
 
 /** 방식 이름 → 픽셀 값 (1..). 모르는 이름은 첫째(스팀)로 본다 */
 export const methodIndex = (m: string | undefined) => {

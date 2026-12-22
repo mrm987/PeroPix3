@@ -315,9 +315,10 @@ export function CensorSide() {
               <span style={num}>{c.blur}</span>
             </Line>
           )}
-          {c.method === "steam" && (
+          {(c.method === "steam" || c.method === "steam2") && (
             <>
-              {/* ★v2 의 슬라이더 둘 (`steamBrightness`·`steamAlpha`) — 스팀에만 뜻이 있다 */}
+              {/* ★v2 의 슬라이더 둘 (`steamBrightness`·`steamAlpha`) — 스팀에만 뜻이 있다. 스팀2 도 같은 두 값을 쓴다
+                  (밝기는 김과 메운 바탕에 섞는 흰색의 밝기, 진하기는 김의 진하기) */}
               <Line label={t("censor.steamBright")}>
                 <input type="range" data-censor-steam-bright min={0} max={100} value={c.steamBright}
                   onChange={(e) => c.tune({ steamBright: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
@@ -329,12 +330,12 @@ export function CensorSide() {
                 <span style={num}>{c.steamAlpha}</span>
               </Line>
               {/* ★「경사」— 자락의 100% 시작점을 안쪽으로 당긴다. 칠한 넓이는 그대로 (사용자 결정 2026-09-06:
-                  끝을 늘리면 영역이 넓어지므로 시작점을 밀고, 별도 수치로 조절) */}
-              <Line label={t("censor.steamFade")} help={t("censor.steamFadeHint")}>
+                  끝을 늘리면 영역이 넓어지므로 시작점을 밀고, 별도 수치로 조절). 스팀2 에는 자락이 없어서 없다 */}
+              {c.method === "steam" && <Line label={t("censor.steamFade")} help={t("censor.steamFadeHint")}>
                 <input type="range" data-censor-steam-fade min={0} max={100} value={c.steamFade}
                   onChange={(e) => c.tune({ steamFade: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
                 <span style={num}>{c.steamFade}</span>
-              </Line>
+              </Line>}
             </>
           )}
           {/* ★「범위」— 음수면 합집합을 깎는다 (사용자 지시 2026-09-05: "넓히기를 음수도 가능하게. 이름을 범위로") */}
@@ -448,6 +449,7 @@ export function CensorSide() {
  *  아무도 모른다 (Settings.tsx 의 THEMES 와 같은 이유). */
 const METHODS = [
   ["steam", "censor.m_steam"],
+  ["steam2", "censor.m_steam2"],
   ["mosaic", "censor.m_mosaic"],
   ["blur", "censor.m_blur"],
   ["black", "censor.m_black"],
