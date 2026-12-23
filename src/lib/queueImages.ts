@@ -23,7 +23,6 @@ import { allCells, useWs, type SceneGroup, type Spec } from "../store/workspace"
 import { b64Size, type GenParams } from "../store/gen";
 import { paramsOfTab } from "../store/genRemote";
 import { makeImageInput, MAX_VIBES, type RefMode } from "../store/imageInput";
-import { resolveAccount, useAccounts } from "../store/accounts";
 import { useQueue } from "../store/queue";
 import { kindColor } from "../cards/kindColor";
 import { t } from "../i18n";
@@ -318,7 +317,6 @@ export async function queueImages(a: Record<string, unknown>): Promise<Record<st
         ...params,
         ...images,
         workspace: ws,
-        account: resolveAccount(spec.account, useAccounts.getState().items),
         tab: tabName(tabId) || null,
         scene_group: group.name,
         scene_group_id: group.id,

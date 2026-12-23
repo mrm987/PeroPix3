@@ -33,29 +33,16 @@ import { t } from "../i18n";
  *      실제로 렌더한 집합으로 판정하므로, 브로드캐스트가 앞서도 복원분을 안 건너뛴다.
  */
 
-/** 차선(계정) 하나의 진행률 — 서버 `Lane.progress()` 그대로 */
-export type LaneProgress = {
-  completed: number;
-  total: number;
-  queue_length: number;
-  /** ★`workspace` 가 있다 — 복제한 워크스페이스는 씬 그룹 id 가 같아서, 그것만으로는 어느 쪽인지 모른다 */
-  current_cell?: { workspace?: string; scene_group_id: string | null; cell_id: string | null } | null;
-  /** 계정 이름 — 줄에 적는다 */
-  name?: string;
-};
-
 export type QueueProgress = {
   completed: number;
   total: number;
   queue_length: number;
-  /** ★★**계정별 차선** (사용자 결정 2026-09-02). 계정이 여럿이면 나란히 돈다 — 위 세 값은 그 합계다.
-   *  줄은 차선마다 하나씩 그린다 (`GenerateFooter`·`App` 의 `QueueStatus`). 옛 백엔드는 안 준다. */
-  lanes?: Record<string, LaneProgress>;
   /** ★★**서버가 지금 만들고 있는 씬** (2026-08-25). 화면의 「생성 중」 표시가 이것을 본다 —
    *  예전에는 화면이 **자기 대기 목록의 맨 앞**을 찍었는데, 배치가 겹치면 그 순서가 실제
    *  진행과 어긋나 **엉뚱한 칸에 「생성 중」이 뜨고 그림은 「대기 중」 칸에 나타났다**
    *  (사용자 실측). 무엇을 만드는지는 서버가 정본이다.
-   *  ★옛 백엔드는 안 준다 — 없으면 화면이 옛 방식으로 물러선다. */
+   *  ★옛 백엔드는 안 준다 — 없으면 화면이 옛 방식으로 물러선다.
+   *  ★`workspace` 가 있다 — 복제한 워크스페이스는 씬 그룹 id 가 같아서, 그것만으로는 어느 쪽인지 모른다 */
   current_cell?: { workspace?: string; scene_group_id: string | null; cell_id: string | null } | null;
 };
 
@@ -75,8 +62,6 @@ export type Pending = {
   id: string;
   groupId: string | null;
   cellId: string | null;
-  /** 어느 계정(차선)으로 넣었나 — 계정별 취소·마무리가 **자기 것만** 걷어내는 열쇠 */
-  account: string;
   /** ★어느 워크스페이스에 넣었나 (사용자 실측 2026-09-02: 복제한 워크스페이스는 씬 그룹 id 가 같아서
    *  한쪽에서 생성하면 **모든** 워크스페이스에 「생성 중」 칸이 떴다). 화면은 제 워크스페이스 것만 그린다 */
   workspace: string;
@@ -112,9 +97,8 @@ type S = {
   enqueue: (base: Record<string, unknown>, items?: Record<string, unknown>[], count?: number) => Promise<string>;
   /** 이 탭의 대기 목록 (슬롯 순서대로). 맨 앞이 **지금 만드는 중**이다 */
   pendingOf: (groupId: string) => Pending[];
-  /** ★취소는 **하나**다 — 지금 나간 장만 남기고 나머지를 전부 뺀다 (사용자 결정 2026-08-18).
-   *  `account` 를 주면 **그 계정의 차선만** (계정별 취소, 사용자 결정 2026-09-02) */
-  cancelAll: (account?: string) => Promise<void>;
+  /** ★취소는 **하나**다 — 지금 나간 장만 남기고 나머지를 전부 뺀다 (사용자 결정 2026-08-18) */
+  cancelAll: () => Promise<void>;
 };
 
 const KEY = "peropix.ws_client_id";
@@ -122,19 +106,12 @@ const EMPTY: QueueProgress = { completed: 0, total: 0, queue_length: 0 };
 
 let sock: WebSocket | null = null;
 let seqId = 1;
-/** 직전에 돌고 있던 **차선(계정)들** — 멈추는 **그 순간**만 알린다.
- *  ★★차선마다 따로다 (사용자 실측 2026-09-02: 계정 셋을 돌리니 셋째의 완료 알림이 안 왔다). 표식이 하나면
- *    둘째 계정이 끝나며 내린 표식을, 이미 마지막 장이 나가 있던 셋째 계정은 다시 못 세워 알림이 막힌다.
- *  ★차선 정보가 없는 옛 백엔드는 `"*"` 하나로 예전처럼 돈다. */
-const busyLanes = new Set<string>();
+/** 직전에 돌고 있었나 — 멈추는 **그 순간**만 알린다 */
+let wasBusy = false;
 let retry = 0;
-/** 이번 배치의 성공·실패 장 수 (v2 `batchImageCount`·`batchErrorCount`). 끝날 때 문구를 가른다.
- *  ★계정(차선)마다 따로 센다 — 한 계정의 실패가 다른 계정의 「완료」를 「일부 실패」로 만들면 안 된다 */
-const batch: Record<string, { ok: number; err: number }> = {};
-const bump = (account: string, key: "ok" | "err") => {
-  const b = (batch[account] ??= { ok: 0, err: 0 });
-  b[key]++;
-};
+/** 이번 배치의 성공·실패 장 수 (v2 `batchImageCount`·`batchErrorCount`). 끝날 때 문구를 가른다 */
+let batchOk = 0;
+let batchErr = 0;
 /** 끝난 문구를 잠시 보여 준 뒤 `idle` 로 (v2 `resetTimer`, 2초) */
 let phaseTimer: ReturnType<typeof setTimeout> | null = null;
 /** 마지막 수신 시각 — 하트비트의 근거 (`performance.now()` 라 시계 변경과 무관하다) */
@@ -197,7 +174,7 @@ const retired = () => gen !== G.__queueGen;
  *    있는 모든 생성 대기 썸네일에 표시됨"*). 중간 그림(`steps`)은 **씬 단위로** 오므로,
  *    「그 씬의 어느 칸이 지금 그려지는가」를 아는 자리가 없으면 그 씬의 대기 칸 전부가
  *    같은 그림을 읽는다. 줄과 큰 그림이 **같은 답**을 봐야 한다.
- *  ★어느 씬인지는 **서버가 말한다**(`current_cell`). 옛 백엔드가 안 줄 때만 맨 앞으로 물러선다. */
+ *  ★어느 씬인지는 **서버가 말한다**(`current_cell`). */
 export function runningPendingId(groupId: string | null | undefined): string | null {
   const { progress, pending } = useQueue.getState();
   if (!(progress.total > progress.completed)) return null;
@@ -205,15 +182,11 @@ export function runningPendingId(groupId: string | null | undefined): string | n
   //   다른 워크스페이스의 대기 칸을 집어 돌려주면 이 화면의 어느 칸과도 안 맞아 「생성 중」이 안 떴다)
   const here = useWs.getState().current;
   const mine = pending.filter((p) => p.groupId === groupId && p.workspace === here);
-  // ★★차선(계정)마다 「지금 만드는 씬」이 하나씩이다 (2026-09-02). **이 씬 그룹을 만드는 차선**을 찾는다 —
-  //   다른 계정이 다른 워크스페이스를 만드는 중이라고 이 그룹의 맨 앞 칸에 「생성 중」을 찍으면 안 된다.
-  //   차선 정보가 없는 옛 백엔드일 때만 맨 앞으로 물러선다.
-  const lanes = progress.lanes ? Object.values(progress.lanes) : null;
-  const cells = lanes ? lanes.map((l) => l.current_cell) : [progress.current_cell];
-  // ★워크스페이스까지 맞아야 한다 — 복제한 워크스페이스는 씬 그룹 id 가 같다 (`Pending.workspace` 의 ★주)
-  const cell = cells.find((c) => c && c.scene_group_id === groupId && (!c.workspace || c.workspace === here))?.cell_id ?? null;
-  if (cell) return mine.find((p) => p.cellId === cell)?.id ?? null;
-  return lanes ? null : (mine[0]?.id ?? null);
+  // ★다른 씬 그룹·워크스페이스를 만드는 중이면 이 그룹에는 「생성 중」이 없다.
+  //   워크스페이스까지 맞아야 한다 — 복제한 워크스페이스는 씬 그룹 id 가 같다 (`Pending.workspace` 의 ★주)
+  const cur = progress.current_cell;
+  if (!cur?.cell_id || cur.scene_group_id !== groupId || (cur.workspace && cur.workspace !== here)) return null;
+  return mine.find((p) => p.cellId === cur.cell_id)?.id ?? null;
 }
 
 /** 대기 칸에 적어 둘 **생성될 그림의 값** — 시드 · 결과 크기 · 저장 여부. 항목에 있으면 항목, 없으면 공통 값. */
@@ -316,8 +289,6 @@ export const useQueue = create<S>((set, get) => ({
           id: `p${seqId++}`,
           groupId,
           cellId: ((it.cell_id as string) ?? (base.cell_id as string)) ?? null,
-          // ★넣는 쪽이 해석한 계정이다 (`store/gen`·`store/genRemote`) — 서버의 차선과 같은 값
-          account: String(base.account ?? ""),
           workspace: String(base.workspace ?? ""),
           ...pendingLooks(base, it),
         });
@@ -360,7 +331,7 @@ export const useQueue = create<S>((set, get) => ({
       const ids = new Set(add.map((x) => x.id));
       set({ pending: get().pending.filter((x) => !ids.has(x.id)) });
       // ★재려고 적어 둔 기준선도 버린다. 안 버리면 **다음 배치**가 이 기준선으로 재진다
-      useAnlasMeter.getState().disarm(String(base.account ?? "") || undefined);
+      useAnlasMeter.getState().disarm();
       throw e;
     }
     return job;
@@ -371,8 +342,8 @@ export const useQueue = create<S>((set, get) => ({
    *  `pending` 을 통째로 비웠는데, 서버는 이미 나간 한 장을 끝까지 받아 낸다 —
    *  **카드는 사라지는데 그림은 계속 나오는** 상태가 됐다.
    *  실제로 멈춘 것이 몇 장인지는 서버만 알고, `queue_cancelled` 가 그것을 실어 온다. */
-  async cancelAll(account) {
-    await api(`/api/cancel-queue${account ? `?account=${encodeURIComponent(account)}` : ""}`, { method: "POST" });
+  async cancelAll() {
+    await api("/api/cancel-queue", { method: "POST" });
   },
 }));
 
@@ -774,7 +745,7 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
       if (m.workspace && m.workspace !== useWs.getState().current) {
         consumePending(m, set, get, false);
         takeProgress(m.progress, set);
-        bump(String(m.account ?? ""), "ok");
+        batchOk++;
         break;
       }
       const take = usePreviews.getState().add(m);
@@ -793,7 +764,7 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
       //   끝날 때까지 남는다 (`settleBatch` 가 마지막에야 비운다)
       consumePending(m, set, get);
       takeProgress(m.progress, set);
-      bump(String(m.account ?? ""), "ok");
+      batchOk++;
       break;
     }
     /* ★★**그리는 중인 그림** (사용자 지시 2026-08-26) — 서버가 NAI 스트림에서 받은 프레임을
@@ -830,7 +801,7 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
     case "image":
       tap(m);
       render(m, set, get);
-      bump(String(m.account ?? ""), "ok");
+      batchOk++;
       takeProgress(m.progress, set);
       break;
     case "queued":
@@ -839,44 +810,34 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
     case "job_progress":
       takeProgress(m.progress, set);
       break;
-    case "job_done": {
+    case "job_done":
       takeProgress(m.progress, set);
-      const acc = String(m.account ?? "") || null;
-      // ★생성이 끝났으면 **그 계정의 잔액을 다시 묻는다** (v2 `index.html:16429-16432`).
+      // ★생성이 끝났으면 **잔액을 다시 묻는다** (v2 `index.html:16429-16432`).
       //   안 물으면 화면의 Anlas 는 앱을 켠 순간 값에 영영 멈춰 있다
-      void useSub.getState().load(acc ?? undefined);
-      // 대기 잡이 남아 있으면 아직 배치가 안 끝났다 (v2 도 `queue_length === 0` 으로 갈랐다).
-      // ★★**그 차선의** 대기다 — 다른 계정이 아직 돌고 있어도 이쪽 배치는 여기서 끝난다
-      if (laneLeft(m.progress, acc) === 0) settleBatch(false, acc, set, get);
+      void useSub.getState().load();
+      // 대기 잡이 남아 있으면 아직 배치가 안 끝났다 (v2 도 `queue_length === 0` 으로 갈랐다)
+      if ((m.progress?.queue_length ?? 0) === 0) settleBatch(false, set, get);
       break;
-    }
-    case "job_cancelled": {
+    case "job_cancelled":
       takeProgress(m.progress, set);
-      const acc = String(m.account ?? "") || null;
       // ★취소는 **끝난 문구를 안 남긴다** — v2 도 상태를 「준비」로 되돌리기만 했다
-      if (laneLeft(m.progress, acc) === 0) settleBatch(true, acc, set, get);
+      if ((m.progress?.queue_length ?? 0) === 0) settleBatch(true, set, get);
       break;
-    }
     // ★취소 — **실제로 멈춘 것만** 걷어낸다 (감사 D5).
     //   `remaining` 은 아직 올 장 수다: 돌고 있었으면 지금 NAI 로 나간 한 장, 아니면 0.
     //   대기 칸은 서버가 만드는 순서 그대로 쌓이므로(`enqueue`), 남길 것은 **맨 앞** 것이다.
     case "queue_cancelled": {
       takeProgress(m.progress, set);
       const keep = Math.max(0, Number(m.remaining ?? 0));
-      const acc = String(m.account ?? "") || null;
       const pend = get().pending;
-      // ★계정별 취소면 **그 차선의 대기 칸**만 걷어낸다 — 다른 계정의 것은 그대로 돈다
-      const mine = acc ? pend.filter((p) => p.account === acc) : pend;
-      if (mine.length > keep) {
-        const drop = new Set(mine.slice(keep).map((p) => p.id));
-        set({ pending: pend.filter((p) => !drop.has(p.id)) });
-      }
+      if (pend.length > keep) set({ pending: pend.slice(0, keep) });
       // 남은 장이 없으면 여기서 배치가 끝난 것이다 — 돌고 있으면 그 장이 온 뒤
       // `job_cancelled` 가 마무리한다 (거기서도 같은 `settleBatch` 를 부른다)
-      if (keep === 0) settleBatch(true, acc, set, get);
+      if (keep === 0) settleBatch(true, set, get);
       else {
         // 배치 회계만 되돌린다 (v2 `index.html:16542-16544`)
-        for (const a of acc ? [acc] : Object.keys(batch)) delete batch[a];
+        batchOk = 0;
+        batchErr = 0;
       }
       break;
     }
@@ -910,10 +871,10 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
       const why = queueErrorText(String(m.error ?? ""));
       set({ error: why });
       toast(why, "warn");
-      bump(String(m.account ?? ""), "err");
+      batchErr++;
       takeProgress(m.progress, set);
       // ★잡이 통째로 죽으면 `job_done` 이 안 온다 — 그때까지 나간 몫이 화면 잔액에 들게 여기서 묻는다 (`settleBatch` 의 ★★주)
-      if (m.type === "job_error") void useSub.getState().load(String(m.account ?? "") || undefined);
+      if (m.type === "job_error") void useSub.getState().load();
       break;
     }
   }
@@ -924,10 +885,7 @@ function handle(m: Record<string, any>, set: Setter, get: () => S) {
 function takeProgress(p: QueueProgress | undefined, set: Setter) {
   if (!p) return;
   const running = p.total > p.completed || p.queue_length > 0;
-  // ★돌고 있는 차선마다 표식을 세운다 — 끝은 그 차선의 표식으로만 알린다 (`busyLanes` 의 ★★주)
-  if (p.lanes) {
-    for (const [id, l] of Object.entries(p.lanes)) if (l.total > l.completed || l.queue_length > 0) busyLanes.add(id);
-  } else if (running) busyLanes.add("*");
+  if (running) wasBusy = true;
   set({ progress: p, ...(running ? { phase: "running" as QueuePhase } : {}) });
 }
 
@@ -937,39 +895,21 @@ function takeProgress(p: QueueProgress | undefined, set: Setter) {
  *    돌아서, 취소·실패로 큐가 끝나면 **대기 카드가 유령으로 남고** 완료 알림도 안 울렸다
  *    (감사 A7). v2 는 `job_done`·`job_cancelled` 에서 각각 정리했다
  *    (`index.html:16460, 16483, 16504-16511`). */
-/** 그 차선에 **아직 안 시작한 잡**이 몇이나 남았나. 차선 정보가 없으면(옛 백엔드) 전체 대기다 */
-function laneLeft(p: QueueProgress | undefined, account: string | null): number {
-  if (!p) return 0;
-  if (account && p.lanes?.[account]) return p.lanes[account].queue_length ?? 0;
-  return p.queue_length ?? 0;
-}
-
-/** `account` 가 있으면 **그 차선의** 배치가 끝난 것이다 — 대기 칸·회계·잔액 재기를 그쪽 것만 마무리한다.
- *  없으면(옛 백엔드) 전부다. */
-function settleBatch(cancelled: boolean, account: string | null, set: Setter, get: () => S) {
+function settleBatch(cancelled: boolean, set: Setter, get: () => S) {
   // ★큐가 다 비면 남은 대기는 **오지 않는다** (취소·실패). 자리를 계속 잡고 있으면 유령이 된다
-  const pend = get().pending;
-  const rest = account ? pend.filter((p) => p.account !== account) : [];
-  if (rest.length !== pend.length) set({ pending: rest });
+  if (get().pending.length) set({ pending: [] });
 
-  let okN = 0;
-  let errN = 0;
-  for (const a of account ? [account] : Object.keys(batch)) {
-    const b = batch[a];
-    if (!b) continue;
-    okN += b.ok;
-    errN += b.err;
-    delete batch[a];
-  }
   // 취소는 성패를 따지지 않는다 — 그냥 「준비」로 돌아간다
   const phase: QueuePhase = cancelled
     ? "idle"
-    : errN > 0 && okN === 0
+    : batchErr > 0 && batchOk === 0
       ? "failed"
-      : errN > 0
+      : batchErr > 0
         ? "partial"
         : "done";
-  const done = okN;
+  const done = batchOk;
+  batchOk = 0;
+  batchErr = 0;
   set({ phase });
 
   /* ★★**취소·실패로 끝나도 잔액을 다시 묻는다** (사용자 제보 2026-09-30: 5장 중 2장째에 취소하고
@@ -977,16 +917,15 @@ function settleBatch(cancelled: boolean, account: string | null, set: Setter, ge
      배치가 이미 쓴 몫(끝난 장 + 나가 있던 한 장)이 화면 잔액에 안 들어갔다. 그 옛 잔액이 다음 배치의
      기준선이 되어(`anlasMeter.arm`) 앞 배치 몫까지 다음 배치의 청구로 잡혔다. 청구 자체는 맞았다.
      ★끝난 배치(`done`)는 `job_done` 이 이미 물었고 `settle` 도 묻는다 — 여기서는 나머지만 묻는다. */
-  if (phase !== "done") void useSub.getState().load(account ?? undefined);
+  if (phase !== "done") void useSub.getState().load();
 
   // ★**실제로 청구된 Anlas 를 잰다** (`store/anlasMeter`). 잰다는 것은 잔액 차이다.
   //   ★온전히 끝난 배치에서만 잰다. 취소·실패·일부 실패는 몇 장이 실제로 나갔는지
   //     알 수 없어 숫자가 틀리게 나온다. 그때는 아무 말도 하지 않는다.
-  //   ★계정마다 따로 잰다 — 끝난 차선의 계정으로 (`store/anlasMeter` 머리 주석)
-  if (phase === "done") void useAnlasMeter.getState().settle(account ?? undefined);
-  else useAnlasMeter.getState().disarm(account ?? undefined);
+  if (phase === "done") void useAnlasMeter.getState().settle();
+  else useAnlasMeter.getState().disarm();
 
-  if (!cancelled) announceDone(done, account);
+  if (!cancelled) announceDone(done);
 
   if (phaseTimer) clearTimeout(phaseTimer);
   if (phase !== "idle") {
@@ -999,15 +938,9 @@ function settleBatch(cancelled: boolean, account: string | null, set: Setter, ge
 
 /** 「다 됐다」를 한 번만 알린다 — **돌다가 멈춘 그 순간**에만.
  *  ★두 경로가 함께 쓴다: 브로드캐스트(`job_done`)와 재접속 복원(`applyStatus`). */
-function announceDone(n: number, account: string | null) {
-  // ★그 차선이 돌고 있었을 때만 — 차선을 모르면(옛 백엔드·재접속 복원) 세워진 표식 아무거나
-  if (account) {
-    if (!busyLanes.has(account)) return;
-    busyLanes.delete(account);
-  } else {
-    if (!busyLanes.size) return;
-    busyLanes.clear();
-  }
+function announceDone(n: number) {
+  if (!wasBusy) return;
+  wasBusy = false;
   const ui = useUi.getState();
   if (ui.notifyDone) toast(t("queue.allDone", { n }));
   // ★화면을 안 보고 있을 때를 위해 소리로도 알린다 (v2 `notifySoundOnComplete`)
@@ -1031,32 +964,18 @@ function applyStatus(status: Record<string, any> | undefined, set: Setter, get: 
   const idle = (status.queue_length ?? 0) === 0 && !status.is_processing;
   if (idle && get().pending.length) set({ pending: [] });
   // ★다 끝났으면 한 번만 알린다 — 여러 장 돌려 놓고 다른 일을 하다 놓치는 것을 막는다.
-  //   `busyLanes` 로 **돌다가 멈춘 순간**만 잡는다 (가만히 있을 때 계속 울리지 않게).
+  //   `wasBusy` 로 **돌다가 멈춘 순간**만 잡는다 (가만히 있을 때 계속 울리지 않게).
   //   ★평소의 끝은 `settleBatch` 가 받는다. 이 자리는 **끊겼다 다시 붙었더니 그 사이
   //     끝나 있던** 경우를 위한 것이다 — 알리는 창구는 `announceDone` 하나로 모았다.
   const done = status.completed_images ?? 0;
   const total = status.total_images ?? 0;
-  if (idle && total > 0 && done >= total) announceDone(done, null);
-  if (idle) busyLanes.clear();
-  else busyLanes.add("*");
-  // ★★차선도 옮겨 담는다 (사용자 실측 2026-09-02: 재접속 복원이 차선 없이 합계만 넣어서, 나란히 가던
-  //   「0/3 · 0/3」이 잠시 뒤 「0/6」으로 합쳐졌다). 상태의 차선은 `Lane.status()` 꼴이라 이름을 맞춘다
-  const lanesIn = status.lanes as Record<string, Record<string, any>> | undefined;
-  const lanes = lanesIn
-    ? Object.fromEntries(
-        Object.entries(lanesIn).map(([id, l]) => [
-          id,
-          { completed: l.completed_images ?? 0, total: l.total_images ?? 0, queue_length: l.queue_length ?? 0,
-            current_cell: l.current_cell ?? null, name: l.name },
-        ]),
-      )
-    : undefined;
+  if (idle && total > 0 && done >= total) announceDone(done);
+  wasBusy = !idle;
   set({
     progress: {
       completed: status.completed_images ?? 0,
       total: status.total_images ?? 0,
       queue_length: status.queue_length ?? 0,
-      ...(lanes ? { lanes } : {}),
     },
     phase: idle ? "idle" : "running",
   });

@@ -16,7 +16,6 @@ import { useGen } from "../store/gen";
 import { useAsk } from "../store/ask";
 import { useCards } from "../store/cards";
 import { useWildcards } from "../store/wildcards";
-import { useAccounts } from "../store/accounts";
 import { err } from "./actions.ts";
 import type { BgApi, BgHost } from "./bgWorkspace";
 
@@ -35,7 +34,6 @@ async function refresh(host: BgHost) {
     api<{ records: Rec[] }>(`/api/workspaces/${encodeURIComponent(name)}`).catch(() => null),
     useCards.getState().load().catch(() => {}),
     useWildcards.getState().load().catch(() => {}),
-    useAccounts.getState().load().catch(() => {}),
   ]);
   if (r && useWs.getState().current === name) useWs.setState({ records: dedupeByFile(r.records ?? []) });
 }
@@ -60,7 +58,6 @@ export async function startBg(): Promise<void> {
   await Promise.all([
     useCards.getState().load().catch(() => {}),
     useWildcards.getState().load().catch(() => {}),
-    useAccounts.getState().load().catch(() => {}),
   ]);
 
   const api0: BgApi = {

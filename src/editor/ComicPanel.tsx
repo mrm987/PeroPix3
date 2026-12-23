@@ -14,12 +14,11 @@ import { EnhanceDialog } from "../panels/EnhanceDialog";
 import { makeBlock, parseSegs, slotBlock, slotBlocksOf, type Block } from "../lib/blocks";
 import { backendUrl } from "../lib/backend";
 import { thumbUrlOf } from "../lib/imgUrl";
-import { currentAccountId } from "../store/accounts";
 import { useCards, type CharCard, type StyleCard } from "../store/cards";
 import { CHAR_COLOR, DEFAULT_STYLE_COLOR, thumbFromCard } from "../store/prompt";
 import { useQueue } from "../store/queue";
 import { useGen, type ParamsHost } from "../store/gen";
-import { useCurrentSub, useSub } from "../store/sub";
+import { useSub } from "../store/sub";
 import { useUi } from "../store/ui";
 import { useImageInput } from "../store/imageInput";
 import { box, dropFocus, on } from "../panels/censor/ui";
@@ -492,7 +491,7 @@ function ComicFooterC({ doc, compact }: { doc: Doc; compact: boolean }) {
   const t = useI18n((s) => s.t);
   const count = useEditor((s) => s.cutCount);
   const pending = useQueue((q) => q.pending);
-  const sub = useCurrentSub();
+  const sub = useSub((s) => s.sub);
   const [preview, setPreview] = useState(false);
   const host = useComicHost(doc);
   // 참조 그림이 바뀌면 값을 다시 센다
@@ -563,7 +562,7 @@ function ComicFooterC({ doc, compact }: { doc: Doc; compact: boolean }) {
         <span data-anlas-balance>
           Anlas <b style={{ fontFamily: "var(--font-mono)", color: "var(--ink-soft)" }}>{sub ? sub.anlas.toLocaleString() : "--"}</b>
         </span>
-        <button data-anlas-refresh data-tip={t("gen.anlasRefresh")} onClick={() => void useSub.getState().load(currentAccountId())} style={{ display: "grid", color: "var(--ink-faint)", padding: "0 2px" }}>
+        <button data-anlas-refresh data-tip={t("gen.anlasRefresh")} onClick={() => void useSub.getState().load()} style={{ display: "grid", color: "var(--ink-faint)", padding: "0 2px" }}>
           {Icon.refresh12}
         </button>
       </div>

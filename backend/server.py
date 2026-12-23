@@ -62,7 +62,6 @@ import genqueue
 import cliagent
 import agentsession
 import secretstore
-import accounts as accounts_mod
 import llm as llm_mod
 import agent as agent_mod
 from agent import App, Tools
@@ -619,13 +618,16 @@ CONFIG = load_config()
 SECRETS = secretstore.Secrets(DATA_DIR / "secrets.json")
 if SECRETS.adopt(CONFIG):
     save_config(CONFIG)
-# ★NAI 계정은 **여럿**이다 (사용자 결정 2026-09-02) — 옛 `nai_token` 하나는 첫 계정으로 옮겨진다
-ACCOUNTS = accounts_mod.Accounts(SECRETS)
+# ★NAI 토큰은 **하나**다 (NovelAI 약관: 한 사람이 한 계정만 구독한다. 사용자 결정 2026-12-23).
+#   다중 계정 시절(3.8.9 전)의 목록은 토큰 하나로 정리한다. 둘 이상이면 화면에서 남길 것을 고른다
+#   (`Secrets.settle_accounts` · `/api/token/choices`). 고르기 전까지는 첫 계정을 쓴다.
+_choices = SECRETS.settle_accounts()
+if _choices:
+    print(f"[secrets] 다중 계정 시절의 NAI 계정 {_choices}개 중 남길 것을 아직 고르지 않았습니다 (그때까지 첫 계정을 씁니다)")
 
 
-def nai_token(account: str | None = None) -> str:
-    """그 계정의 토큰. ★없거나 지워진 계정이면 첫 계정 — 요청을 거절하면 옛 워크스페이스가 통째로 멈춘다."""
-    return ACCOUNTS.token_of(account)
+def nai_token() -> str:
+    return os.environ.get("NAI_TOKEN") or SECRETS.get("nai_token")
 
 
 def llm_settings(provider: str = "") -> dict:
@@ -670,11 +672,12 @@ _migrate_llm()
 
 
 # ── 모델 ──────────────────────────────────────────────────────────
-class AccountBody(BaseModel):
-    """계정 추가·수정. 둘 다 비어도 되는 것은 수정 때 한쪽만 고치기 때문이다."""
+class TokenBody(BaseModel):
+    token: str
 
-    token: str = ""
-    name: str = ""
+
+class KeepBody(BaseModel):
+    id: str
 
 
 class RestoreBody(BaseModel):
@@ -696,9 +699,6 @@ class GenBody(BaseModel):
     #   주는 프레임을 그대로 앱에 넘긴다 (`nai.generate_streaming`). 꺼도 결과는 같다 —
     #   **보는 방식**만 달라진다. 화면이 옵션으로 켜고 끈다.
     stream: bool = True
-    #: ★★**어느 NAI 계정으로** (사용자 결정 2026-09-02). 워크스페이스가 고른 것을 화면이 싣는다
-    #   (`spec.account`). 없거나 지워졌으면 첫 계정이다 (`accounts.resolve`). 큐는 이 값으로 차선을 가른다.
-    account: str | None = None
     # 어디에 저장할지
     workspace: str = "새 작업"
     # ★세트 이름 — 저장 경로 한 칸이 된다 (`docs/terms-plan.md` 의 낱말표)
@@ -879,6 +879,8 @@ async def log_line(b: LogLine):
 async def health():
     # ★버전·요청 창구도 여기서 준다 — 화면에 박아 두면 두 곳이 어긋난다 (감사 C5).
     return {"ok": True, "version": APP_VERSION, "hasToken": bool(nai_token()),
+            # ★다중 계정 시절의 계정 중 남길 것을 아직 안 골랐다 (`token_choices`)
+            "chooseToken": bool(SECRETS.account_choices()),
             "support": CONFIG.get("support_url") or agent_mod.SUPPORT_URL,
             # ★★**내가 서 있는 자리**를 알려 준다 (사용자 지시 2026-08-26, 포터블 준비).
             #   포터블은 여러 벌을 다른 폴더에 두고 함께 쓰므로, 화면이 «지금 붙은 백엔드가
@@ -990,47 +992,36 @@ async def _check_nai_token(token: str) -> str:
     return ""
 
 
-# ── NAI 계정 (여럿) ────────────────────────────────────────────────
-# ★옛 `/api/token`(토큰 하나) 은 걷었다 (2026-09-02). 창구는 계정 목록 하나다 — 토큰 값은 어느 응답에도 안 실린다.
-@app.get("/api/accounts")
-async def list_accounts():
-    return {"items": ACCOUNTS.public(), "default": ACCOUNTS.default_id()}
-
-
-@app.post("/api/accounts")
-async def add_account(body: AccountBody):
-    """계정 추가. ★이름을 안 주면 자동 번호(「API n」)다 — 사용자가 나중에 고친다 (사용자 결정 2026-09-02)."""
-    token = (body.token or "").strip()
-    if not token:
-        raise HTTPException(400, "토큰을 넣어 주세요.")
-    warning = await _check_nai_token(token)
-    acc = ACCOUNTS.add(token, body.name)
-    return {"ok": True, **acc, "warning": warning, "hasToken": bool(nai_token())}
-
-
-@app.put("/api/accounts/{account_id}")
-async def update_account(account_id: str, body: AccountBody):
-    """이름 바꾸기·토큰 갈아 끼우기 — 준 것만 고친다. id 는 그대로라 워크스페이스의 선택이 안 끊긴다."""
+@app.post("/api/token")
+async def set_token(body: TokenBody):
+    """토큰 저장·삭제. ★**검사하고 받는다** (`_check_nai_token`). 빈 값이면 지운다 (`secretstore.Secrets.set`).
+    ★토큰 값은 어느 응답에도 안 실린다 — 화면은 `hasToken` 만 안다."""
     token = (body.token or "").strip()
     warning = await _check_nai_token(token) if token else ""
-    acc = ACCOUNTS.update(account_id, token=token or None, name=body.name or None)
-    if not acc:
-        raise HTTPException(404, "그 계정이 없습니다.")
-    # ★개명이면 도는 차선의 이름도 따라간다 — 큐 표시가 옛 이름으로 남지 않게
-    if account_id in Q.lanes:
-        Q.lanes[account_id].name = acc["name"]
-    return {"ok": True, **acc, "warning": warning}
+    SECRETS.set_nai_token(token)
+    return {"ok": True, "hasToken": bool(nai_token()), "warning": warning}
 
 
-@app.delete("/api/accounts/{account_id}")
-async def delete_account(account_id: str):
-    """★★**그 계정의 차선을 먼저 끊는다** (점검 2026-09-02). 토큰은 잡이 아니라 서버가 그때그때 계정에서 꺼내므로,
-    안 끊으면 남은 장이 **첫 계정의 토큰으로** 조용히 나간다 — 남의 Anlas 로 만드는 셈이다. 이미 NAI 로
-    나간 한 장은 못 끊으니 그것만 온다 (`cancel_queue` 와 같은 규칙)."""
-    if not ACCOUNTS.remove(account_id):
+@app.get("/api/token/choices")
+async def token_choices():
+    """다중 계정 시절(3.8.9 전)에 등록한 계정 중 **남길 하나를 고르는** 창 (사용자 지시 2026-12-23).
+    ★토큰 값은 안 나간다. 이름과 구독(등급·Anlas)만 준다. 구독을 못 읽은 계정은 둘 다 null 이다."""
+    async def one(a: dict) -> dict:
+        try:
+            s = await _nai_sub(a["token"])
+            return {"id": a["id"], "name": a["name"], "tier": s["tier"], "anlas": s["anlas"]}
+        except Exception:
+            return {"id": a["id"], "name": a["name"], "tier": None, "anlas": None}
+
+    return {"items": list(await asyncio.gather(*(one(a) for a in SECRETS.account_choices())))}
+
+
+@app.post("/api/token/keep")
+async def keep_token(body: KeepBody):
+    """고른 계정의 토큰만 남기고 나머지 토큰을 지운다 (`Secrets.keep_account`)."""
+    if not SECRETS.keep_account(body.id):
         raise HTTPException(404, "그 계정이 없습니다.")
-    jobs, images, running = await _cancel_lanes(account_id)
-    return {"ok": True, "hasToken": bool(nai_token()), "cleared_jobs": jobs, "cleared_images": images, "running": running}
+    return {"ok": True, "hasToken": bool(nai_token())}
 
 
 # ── 에이전트 다리 (바깥에서 앱 도구를 부른다) ─────────────────────
@@ -1474,13 +1465,17 @@ async def llm_chat(body: LlmChatBody):
 
 
 @app.get("/api/subscription")
-async def subscription(account: str | None = None):
-    """★계정별이다 (`?account=`) — 잔액·Opus 잔량은 계정마다 다르다. 없으면 첫 계정."""
-    import httpx
-
-    token = nai_token(account)
+async def subscription():
+    token = nai_token()
     if not token:
         raise HTTPException(400, "NAI 토큰이 설정되지 않았습니다.")
+    return await _nai_sub(token)
+
+
+async def _nai_sub(token: str) -> dict:
+    """토큰 하나의 구독 정보. ★남길 계정을 고르는 창(`token_choices`)도 이것을 쓴다."""
+    import httpx
+
     async with httpx.AsyncClient(timeout=20) as client:
         r = await client.get(
             "https://image.novelai.net/user/subscription",
@@ -2127,7 +2122,7 @@ async def _generate_one(body: GenBody) -> dict:
         tile_rect = (x, y, w, h)
 
     # ★vibe 인코딩은 **조립 전에** 한다 — 유료 호출이라 캐시 판정이 여기서 끝나야 한다
-    token = nai_token(body.account)
+    token = nai_token()
     await nai.encode_vibes(req, token, vibes)
     payload = nai.build_payload(req)
     if body.stream:
@@ -2322,8 +2317,6 @@ class UpscaleBody(BaseModel):
     b64: str | None = None
     #: 버전 뿌리 — 없으면 이 파일이 뿌리다 (강화와 같은 자리를 쓴다)
     enhance_of: str | None = None
-    #: 어느 NAI 계정으로 (`GenBody.account` 와 같다)
-    account: str | None = None
     #: 저장 형식 — 앱 설정 하나를 따른다 (`useUi.saveFormat`, 사용자 지시 2026-11-29). png | webp
     save_format: str = "png"
 
@@ -2351,7 +2344,7 @@ async def upscale_image(body: UpscaleBody):
         raise HTTPException(400, f"3MP 보다 큰 그림은 업스케일할 수 없습니다 ({w}x{h})")
 
     try:
-        png = await nai.upscale(base64.b64encode(raw).decode(), w, h, nai_token(body.account))
+        png = await nai.upscale(base64.b64encode(raw).decode(), w, h, nai_token())
     except RuntimeError as e:
         raise HTTPException(502, str(e))
     # ★★**저장 형식은 생성과 같다** (사용자 지시 2026-11-29: 업스케일도 설정을 따르게). 예전에는 언제나 PNG 였다.
@@ -2637,12 +2630,7 @@ class QueueBody(BaseModel):
 async def _process_job(job: dict) -> None:
     qb: QueueBody = job["request"]
     job_id = job["id"]
-    # ★★**이 잡의 차선** — 진행률·취소·「지금 만드는 씬」은 차선 것이다 (계정마다 나란히 돈다).
-    #   방송에는 `account` 를 실어 화면이 어느 줄인지 안다. `progress` 는 합계 + 차선별이다 (`Q.progress`).
-    lane: genqueue.Lane = job["lane"]
-    acc = lane.id
-    await Q.broadcast({"type": "job_start", "job_id": job_id, "count": job["count"], "account": acc,
-                       "progress": Q.progress()})
+    await Q.broadcast({"type": "job_start", "job_id": job_id, "count": job["count"], "progress": Q.progress()})
 
     units = qb.items or [{}]
     # ★**한 바퀴씩 돈다** (사용자 지시 2026-08-11): 씬이 여럿이면 위에서부터 한 장씩 만들고,
@@ -2651,13 +2639,13 @@ async def _process_job(job: dict) -> None:
     #   한 바퀴가 끝날 때마다 전체를 견줄 수 있어야 중간에 멈추고 고칠지 판단이 선다.
     for _ in range(max(1, qb.count)):
         for unit in units:
-            if lane.cancel_current:
+            if Q.cancel_current:
                 # ★취소는 **다음 장부터** 먹는다 — 이미 NAI 에 돈을 낸 장은 버리지 않는다
-                left = lane.total_images - lane.completed_images
-                lane.total_images = lane.completed_images
+                left = Q.total_images - Q.completed_images
+                Q.total_images = Q.completed_images
                 # ★끝을 알리기 **전에** 「지금 만드는 씬」을 비운다 (아래 `job_done` 의 ★★주와 같다)
-                lane.current_cell = None
-                await Q.broadcast({"type": "job_cancelled", "job_id": job_id, "account": acc,
+                Q.current_cell = None
+                await Q.broadcast({"type": "job_cancelled", "job_id": job_id,
                                    "cancelled_images": left, "progress": Q.progress()})
                 return
             # ★단위(셀)마다 다른 값만 base 위에 덮는다 — 나머지 설정은 공유한다
@@ -2667,30 +2655,29 @@ async def _process_job(job: dict) -> None:
             #   **엉뚱한 칸에 「생성 중」이 뜨고 그림은 「대기 중」 칸에 나타났다.**
             # ★워크스페이스도 싣는다 (사용자 실측 2026-09-02: 복제한 워크스페이스는 씬 그룹 id 가 같아서,
             #   한쪽에서 생성하면 다른 쪽에도 「생성 중」이 떴다). 화면은 제 워크스페이스 것만 본다
-            lane.current_cell = {"workspace": one.workspace, "scene_group_id": one.scene_group_id, "cell_id": one.cell_id}
-            await Q.broadcast({"type": "job_progress", "job_id": job_id, "account": acc, "progress": Q.progress()})
+            Q.current_cell = {"workspace": one.workspace, "scene_group_id": one.scene_group_id, "cell_id": one.cell_id}
+            await Q.broadcast({"type": "job_progress", "job_id": job_id, "progress": Q.progress()})
             try:
-                # ★토큰은 **차선의 계정**으로 — 요청이 든 값이 아니라 차선이 정본이다 (같은 값이지만 한 곳만 읽는다)
-                r = await _generate_one(one.model_copy(update={"account": acc}))
+                r = await _generate_one(one)
             except Exception as e:
                 print(f"[queue] 생성 실패 (job {job_id}, cell={one.cell}): {e}")
                 # ★★실패도 **한 장으로 센다** (v2 `backend.py:3178` 의 "에러도 완료로 카운트").
                 #   안 세면 `completed < total` 이 영원히 유지돼 큐 줄과 「생성 중」이
                 #   안 사라진다 (감사 2026-08-16).
-                lane.completed_images += 1
-                await Q.broadcast({"type": "image_error", "job_id": job_id, "account": acc, "error": str(e),
+                Q.completed_images += 1
+                await Q.broadcast({"type": "image_error", "job_id": job_id, "error": str(e),
                                    "cell": one.cell, "progress": Q.progress()})
                 continue
-            lane.completed_images += 1
+            Q.completed_images += 1
             # ★★자동 저장을 껐으면 **파일이 없다**. 그때는 기록으로 남기는 `image` 가 아니라
             #   미리보기로 보낸다 — 안 가리면 화면이 `file: null` 로 레코드를 만들어
             #   씬 칸에 깨진 칸이 생긴다 (감사 2026-08-16). 되돌려 볼 버퍼에도 안 쌓는다
             #   (몇 MB 짜리 base64 라 500장 버퍼를 금세 채운다).
             if not r.get("file"):
-                await Q.broadcast({"type": "image_preview", "job_id": job_id, "account": acc, "queued_at": job["at"], **r,
+                await Q.broadcast({"type": "image_preview", "job_id": job_id, "queued_at": job["at"], **r,
                                    "progress": Q.progress()})
                 continue
-            msg = {"type": "image", "job_id": job_id, "account": acc, "queued_at": job["at"], **r}
+            msg = {"type": "image", "job_id": job_id, "queued_at": job["at"], **r}
             # ★★**썸네일을 미리 구워 둔다** (사용자 지적 2026-08-26: *"생성 완료 알림이 오고
             #   1초 정도 지나야 이미지가 뜸"*). 화면이 쓰는 것은 원본이 아니라 파생 썸네일인데
             #   (`/api/thumb`), 그것이 **첫 요청 때** 구워졌다 — 열고·디코드하고·LANCZOS 로
@@ -2712,17 +2699,16 @@ async def _process_job(job: dict) -> None:
     #   바꾸면 「생성 중인 씬이 있습니다」로 막혔다). 비우는 것은 `genqueue._run_one` 도 하지만 그것은 이 방송 **뒤**이고
     #   그 뒤로는 방송이 없다. 화면은 이 방송의 진행률을 마지막으로 들고 있어서, 마지막 장의 씬 그룹을 계속
     #   「생성 중」으로 보고 이름 바꾸기·옮기기를 거절했다 (`store/workspace.ts` 의 `generating`).
-    lane.current_cell = None
-    await Q.broadcast({"type": "job_done", "job_id": job_id, "account": acc, "progress": Q.progress()})
-    # ★★차선의 큐가 비면 진행률 회계를 0 으로 되돌린다 (v2 `backend.py:3209-3211` 이식).
+    Q.current_cell = None
+    await Q.broadcast({"type": "job_done", "job_id": job_id, "progress": Q.progress()})
+    # ★★큐가 비면 진행률 회계를 0 으로 되돌린다 (v2 `backend.py:3209-3211` 이식).
     #   안 되돌리면 completed/total 이 앱을 켠 뒤로 계속 쌓여서, 다음 배치가 "0/2" 가 아니라
     #   "8/10" 으로 보이고 진행바가 처음부터 80% 에서 시작한다.
     #   ★알림을 보낸 **뒤에** 되돌린다 — 순서를 바꾸면 끝난 배치의 장 수가 0 으로 나간다.
     #   ★`recent_images`·`image_sequence` 는 그대로 둔다 (새로고침 복원의 근거다).
-    #   ★차선마다 따로다 — 다른 계정이 아직 돌고 있어도 이쪽 회계는 여기서 끝난다.
-    if not lane.queue:
-        lane.completed_images = 0
-        lane.total_images = 0
+    if not Q.queue:
+        Q.completed_images = 0
+        Q.total_images = 0
 
 
 @app.on_event("startup")
@@ -2829,49 +2815,30 @@ async def generate_queue(body: QueueBody):
     if why:
         raise HTTPException(400, why)
     n = max(1, len(body.items or [{}])) * max(1, body.count)
-    # ★★차선은 **넣는 순간의 계정**으로 정해진다 (사용자 결정 2026-09-02, 1안). 없거나 지워진 계정은
-    #   첫 계정이다. 이 뒤로 워크스페이스의 계정을 바꿔도 이 잡은 이 차선에 남는다.
-    acc = ACCOUNTS.resolve(body.base.account)
-    job_id = Q.add_job(body, n, acc, ACCOUNTS.name_of(acc))
-    await Q.broadcast({"type": "queued", "job_id": job_id, "count": n, "account": acc, "progress": Q.progress()})
-    return {"ok": True, "job_id": job_id, "count": n, "account": acc}
+    job_id = Q.add_job(body, n)
+    await Q.broadcast({"type": "queued", "job_id": job_id, "count": n, "progress": Q.progress()})
+    return {"ok": True, "job_id": job_id, "count": n}
 
 
 @app.post("/api/cancel-queue")
-async def cancel_queue(account: str | None = None):
-    """★**취소 창구는 이것 하나다** (사용자 결정 2026-08-18). `?account=` 를 주면 **그 차선만**,
-    없으면 전부다 (계정별 취소 — 사용자 결정 2026-09-02, 1안).
+async def cancel_queue():
+    """★**취소 창구는 이것 하나다** (사용자 결정 2026-08-18).
 
     지금 NAI 로 나간 한 장은 그대로 두고(원자적 API 라 못 끊는다) **나머지를 전부** 뺀다.
     예전에는 창구가 둘이었는데(`cancel-current`·`clear-queue`) 어느 쪽도 혼자서는
     배치를 못 멈췄다 — v3 는 배치 전체가 잡 하나라, 잡이 시작되면 대기 큐가 비어 있어
     「큐 비우기」가 지울 것이 없었다 (감사 D5).
     """
-    jobs, images, running = await _cancel_lanes(account)
-    return {"ok": True, "cleared_jobs": jobs, "cleared_images": images, "running": running}
-
-
-async def _cancel_lanes(account: str | None) -> tuple[int, int, bool]:
-    """차선 하나(`account`)를, 없으면 전부 끊고 화면에 알린다 — 취소 창구와 계정 삭제가 함께 쓴다."""
-    lanes = [Q.lanes[account]] if account and account in Q.lanes else ([] if account else list(Q.lanes.values()))
-    jobs = images = 0
-    running = False
-    for ln in lanes:
-        j, i, r = ln.cancel_all()
-        # ★걷어낸 대기 장 수만큼 총량을 줄인다 — 차선마다 자기 것만
-        ln.total_images = max(ln.completed_images, ln.total_images - i)
-        jobs += j
-        images += i
-        running = running or r
-    if not lanes:
-        return jobs, images, running
+    jobs, images, running = Q.cancel_all()
+    # ★걷어낸 대기 장 수만큼 총량을 줄인다
+    Q.total_images = max(Q.completed_images, Q.total_images - images)
     await Q.broadcast({"type": "queue_cancelled", "cleared_jobs": jobs,
-                       "cleared_images": images, "account": account or None,
+                       "cleared_images": images,
                        # ★아직 올 것이 몇 장인가 — 화면은 이 수만큼만 대기 칸을 남긴다.
                        #   돌고 있으면 in-flight 한 장, 아니면 하나도 없다
                        "remaining": 1 if running else 0,
                        "progress": Q.progress()})
-    return jobs, images, running
+    return {"ok": True, "cleared_jobs": jobs, "cleared_images": images, "running": running}
 
 
 @app.get("/api/vibe-cache")

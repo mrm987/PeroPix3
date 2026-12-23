@@ -13,6 +13,8 @@ export type Health = {
   ok: boolean;
   version: string;
   hasToken: boolean;
+  /** 다중 계정 시절(3.8.9 전)의 NAI 계정 중 남길 것을 아직 안 골랐다 (`app/tokenChoice`) */
+  chooseToken?: boolean;
   /** 버그·건의 창구(디스코드). 백엔드가 정본이다 (`agent.SUPPORT_URL`) */
   support: string;
   /** ★★백엔드가 서 있는 **폴더**. 「지금 붙은 것이 내 백엔드인가」를 가리는 열쇠다

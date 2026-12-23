@@ -47,15 +47,62 @@ class Secrets:
     def has(self, name: str) -> bool:
         return bool(self.get(name))
 
-    # ★계정 목록처럼 **문자열이 아닌 것**도 담는다 (`accounts.py`). 같은 파일·같은 저장 규칙이다
-    def get_obj(self, name: str):
-        return self._d.get(name)
+    def settle_accounts(self) -> int:
+        """다중 NAI 계정 목록(`nai_accounts`, 3.8.9 전)을 토큰 하나로 정리한다. 돌려주는 값은 **사용자가 골라야 할** 계정 수다.
 
-    def set_obj(self, name: str, value) -> None:
-        if value is None:
-            self._d.pop(name, None)
+        ★NovelAI 약관이 한 사람에게 한 계정만 허락해서 다중 계정을 걷었다 (사용자 결정 2026-12-23).
+        ★토큰이 하나뿐이면 그것을 남기고 목록을 지운다. 둘 이상이면 **사용자가 고른다** (`keep_account`,
+          사용자 지시 2026-12-23). 고르기 전까지는 첫 계정을 쓰고 목록은 그대로 둔다.
+        ★토큰 자리와 목록을 **한 번에 쓴다**. 쓰다 죽어도 옛 파일이 그대로 남는다 (`_save`)."""
+        if self._d.get("nai_accounts") is None:
+            return 0
+        accs = self._accounts()
+        if len(accs) >= 2:
+            # ★이미 있는 토큰은 덮지 않는다. 고르기 전의 기본값만 채운다
+            if not self.get("nai_token"):
+                self._d["nai_token"] = accs[0]["token"]
+                self._save()
+            return len(accs)
+        if accs:
+            self._d["nai_token"] = accs[0]["token"]
+        self._d.pop("nai_accounts", None)
+        self._save()
+        return 0
+
+    def _accounts(self) -> list[dict]:
+        lst = self._d.get("nai_accounts")
+        out: list[dict] = []
+        for a in lst if isinstance(lst, list) else []:
+            tok = str(a.get("token") or "").strip() if isinstance(a, dict) else ""
+            if tok:
+                aid = str(a.get("id") or "")
+                out.append({"id": aid, "name": str(a.get("name") or aid), "token": tok})
+        return out
+
+    def account_choices(self) -> list[dict]:
+        """남길 것을 골라야 하는 계정들 (`[{id, name, token}]`). 고를 것이 없으면 빈 목록이다.
+        ★토큰이 들어 있다. 서버 안에서만 쓰고 화면에는 이름만 보낸다."""
+        accs = self._accounts() if self._d.get("nai_accounts") is not None else []
+        return accs if len(accs) >= 2 else []
+
+    def keep_account(self, account_id: str) -> bool:
+        """고른 계정의 토큰만 남기고 나머지 토큰을 지운다. 그런 계정이 없으면 False."""
+        for a in self.account_choices():
+            if a["id"] == account_id:
+                self._d["nai_token"] = a["token"]
+                self._d.pop("nai_accounts", None)
+                self._save()
+                return True
+        return False
+
+    def set_nai_token(self, value: str) -> None:
+        """설정에서 토큰을 넣거나 지운다. ★고르지 않은 계정 목록도 **같이 지운다**. 직접 넣은 토큰이 사용자가 고른 것이다."""
+        value = (value or "").strip()
+        if value:
+            self._d["nai_token"] = value
         else:
-            self._d[name] = value
+            self._d.pop("nai_token", None)
+        self._d.pop("nai_accounts", None)
         self._save()
 
     def _save(self) -> None:

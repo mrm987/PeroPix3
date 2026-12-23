@@ -4,7 +4,6 @@ import { defaultParams, queueGroup, useGen, type GenParams } from "./gen";
 import { usePrompt } from "./prompt";
 import { payloadOfSnap, useImageInput } from "./imageInput";
 import { openInputs } from "./tabInputs";
-import { resolveAccount, useAccounts } from "./accounts";
 import { randomSeed } from "../lib/seedRounds";
 import { liftCardLock } from "../lib/sceneCards";
 
@@ -71,7 +70,6 @@ export async function queueToWorkspace(
     ? useImageInput.getState().payload()
     : payloadOfSnap(openInputs(tab?.inputs), params);
   const prompt = live ? usePrompt.getState().snapshot() : promptOf(spec, group);
-  const account = resolveAccount(spec.account, useAccounts.getState().items);
   const tabName = tab?.name ?? null;
 
   let queued = 0;
@@ -81,7 +79,7 @@ export async function queueToWorkspace(
     const p = live ? useGen.getState().params : params.seed_mode === "fixed" ? params : { ...params, seed: randomSeed() };
     let r;
     try {
-      r = await queueGroup({ group, workspace, tabName, account, params: p, images, prompt });
+      r = await queueGroup({ group, workspace, tabName, params: p, images, prompt });
     } catch (e) {
       return { error: String((e as Error).message ?? e) };
     }

@@ -4,7 +4,6 @@ import { backendUrl } from "../lib/backend";
 import { compilePrompt, usePrompt } from "./prompt";
 import { allCells, allScenes, onBeforeWsSwitch, useWs, type SceneGroup } from "./workspace";
 import { useQueue } from "./queue";
-import { currentAccountId } from "./accounts";
 import { SNAP_KEYS, useImageInput } from "./imageInput";
 import { dropInputIds, openInputs, packInputs } from "./tabInputs";
 import { useUi } from "./ui";
@@ -264,8 +263,6 @@ export const useGen = create<S>((set, get) => ({
         group: tab,
         workspace: ws.current,
         tabName: ws.activeTabOf()?.name ?? null,
-        // ★★**이 워크스페이스의 계정**으로 — 큐는 이 값으로 차선을 가른다 (`store/accounts`)
-        account: currentAccountId(),
         params: get().params,
         images: useImageInput.getState().payload(),
         prompt: usePrompt.getState().snapshot(),
@@ -296,7 +293,6 @@ export type GenSource = {
   workspace: string | null;
   /** 위 줄 탭의 이름 — 저장 경로 한 칸이 된다 (`<ws>/output/<탭>/<씬 그룹>/`) */
   tabName: string | null;
-  account: string;
   params: GenParams;
   /** 이미지 입력이 보낼 값 (`useImageInput.payload` · 보고 있지 않은 탭은 `payloadOfSnap`) */
   images: Record<string, unknown>;
@@ -384,7 +380,6 @@ export async function queueGroup(src: GenSource): Promise<{ queued: number } | {
       ...params,
       ...src.images,
       workspace: src.workspace,
-      account: src.account,
       tab: src.tabName,
       scene_group: tab.name,
       scene_group_id: tab.id,

@@ -1,7 +1,7 @@
 /** 만화 캔버스 — **컷 생성** (설계 `docs/comic-editor-design.md` 8번 · 목업 v2).
  *
  *  ★★컷 하나가 곧 씬 하나다. 생성 흐름을 새로 만들지 않고 **지금 것을 지난다**: 큐(`useQueue.enqueue`) · 시드 규칙(`rounds`) ·
- *    와일드카드(`resolveShot`) · 요금(`anlasCost`) · 계정(`currentAccountId`). 생성 창구(`store/gen.generateAll`)와 같은 조립이다.
+ *    와일드카드(`resolveShot`) · 요금(`anlasCost`). 생성 창구(`store/gen.generateAll`)와 같은 조립이다.
  *  · 무엇으로 (설계 8-2): 베이스 = 공통의 화풍 + 그 컷이 고른 배경 + 컷 태그. 캐릭터 프롬프트 = 인물은 공통의 외형 + 그 컷의 칩,
  *    내레이션 · 말풍선은 그 칸에 적은 것 그대로. UC 는 공통의 것.
  *  · 생성 옵션과 참조 그림(Vibe · Precise Reference)은 **캔버스의 것**이다 (사용자 결정 2026-09-28: 캔버스마다 따로. `cutParams` · `useComicInput`).
@@ -15,7 +15,6 @@ import { sentModel } from "../lib/naiModels";
 import { compileBlocks } from "../lib/blocks";
 import { randomSeed, rounds } from "../lib/seedRounds";
 import { resolveShot } from "../lib/wildcards";
-import { currentAccountId } from "../store/accounts";
 import { useGen, type GenParams } from "../store/gen";
 import { CHAR_COLOR, DEFAULT_STYLE_COLOR, type Char } from "../store/prompt";
 import { imageTaps, useQueue } from "../store/queue";
@@ -70,7 +69,7 @@ export const sizeOf = (p: Layer) => cutSize(bboxOf(panelPts(p, p.panel!.pts)), !
  *  `inpaint` 면 컷 인페인트다 (마스크가 실리므로 공홈처럼 바이브 값을 안 센다: `lib/anlas`) */
 export function cutCost(doc: Doc, panels: Layer[], count: number, strength = 1, inpaint = false) {
   const params = cutParams(doc);
-  const sub = useSub.getState().current();
+  const sub = useSub.getState().sub;
   const opus = (sub?.tier ?? 0) >= 3;
   const usage = opus ? (sub?.usage ?? null) : null;
   // ★거르는 규칙은 `riding` 하나다 (모델 능력 · 묶음 스위치 · 낱장 스위치). 생성 모드의 `lib/costNow` 와 같다
@@ -203,7 +202,6 @@ export async function generateCuts(doc: Doc, ids: string[], count: number, extra
       ...params,
       ...refPayload(doc),
       workspace: ws,
-      account: currentAccountId(),
       tab: t("editor.comicTab"),
       scene_group: doc.name,
       scene_group_id: comicGroupId(doc.id),

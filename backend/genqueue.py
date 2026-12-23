@@ -1,11 +1,9 @@
 """생성 큐 + WebSocket 브로드캐스트 — v2 `backend.py:2296-2430, 4592-4681` 이식.
 
-★★**차선(lane)은 계정 하나에 하나다** (사용자 결정 2026-09-02, 다중 NAI 계정). 계정이 여럿이면
-  차선 수만큼 **동시에** 뽑히고, 한 차선 안에서는 예전과 같이 **한 번에 하나만** 돈다 — 진행률
-  회계(completed/total)·취소 플래그·「지금 생성 중인 칸」이 전부 그 전제라서다. NAI 429 도
-  계정마다 따로 센다. ★한 차선의 동시성을 1보다 크게 바꾸지 말 것.
-  ★계정을 고르는 것은 워크스페이스다 (`spec.account`). 큐는 **넣을 때의 계정**을 그대로 들고
-    간다 — 대기 중에 워크스페이스의 계정을 바꿔도 이미 넣은 것은 옮기지 않는다 (사용자 결정 1안).
+★**동시성을 1보다 크게 바꾸지 말 것.** 진행률 회계(completed/total), 취소 플래그,
+  "지금 생성 중인 칸은 하나"라는 프런트 규칙이 전부 직렬 실행을 전제한다. NAI 429 도 늘어난다.
+  ★NAI 계정은 하나다 (NovelAI 약관: 한 사람이 한 계정만 구독한다. 사용자 결정 2026-12-23) — 그래서
+    계정마다 따로 도는 줄도 없다.
 
 ★여기 든 방어 셋은 전부 **실사용 사고를 겪고** 들어간 것이다 (docs/v2-port-plan.md):
 
@@ -34,15 +32,11 @@ OUTCOME_LIMIT = 200
 _ENDS = {"job_done": "done", "job_cancelled": "cancelled", "job_error": "error"}
 
 
-class Lane:
-    """계정 하나의 줄 — 대기 잡·지금 도는 잡·진행률 회계가 **여기** 산다."""
-
-    def __init__(self, lane_id: str, name: str = "") -> None:
-        self.id = lane_id
-        self.name = name
+class GenerationQueue:
+    def __init__(self) -> None:
         self.queue: deque[dict] = deque()
         self.current_job: dict | None = None
-        #: ★★**지금 만들고 있는 씬** (`{scene_group_id, cell_id}`) — 화면의 「생성 중」 표시가 이것을 본다.
+        #: ★★**지금 만들고 있는 씬** (`{workspace, scene_group_id, cell_id}`) — 화면의 「생성 중」 표시가 이것을 본다.
         #:  예전에는 화면이 **자기 대기 목록의 첫 칸**을 「생성 중」으로 찍었는데, 배치가 겹치면
         #:  그 순서가 실제 진행과 어긋나 **엉뚱한 칸에 「생성 중」이 뜨고 그림은 「대기 중」 칸에
         #:  나타났다** (사용자 실측 2026-08-25). 무엇을 만드는지는 **여기가 정본**이다.
@@ -53,14 +47,40 @@ class Lane:
         self.completed_images = 0
         self.total_images = 0
 
+        #: client_id → WebSocket
+        self.clients: dict[str, Any] = {}
+
+        #: 재연결 동기화용. seq 는 1부터 증가한다.
+        self.recent_images: list[dict] = []
+        self.image_sequence = 0
+
+        #: ★CLI 조수가 흘리는 것도 **번호를 달아 남긴다** (2026-08-15).
+        #  예전에는 그냥 쏘고 말아서, 소켓이 잠깐만 끊겨도 그 사이 줄이 영영 사라졌다.
+        #  하필 끝을 알리는 `exit` 이 사라지면 화면은 「일하는 중…」에서 영원히 멈춘다 —
+        #  일은 다 끝났는데도. 실제로 그렇게 카드가 만들어진 줄 모르고 기다린 적이 있다.
+        #  ★버퍼는 **한 턴 것만** 담는다 (`start_cli_run` 이 비운다). 지난 턴을 남기면
+        #    재연결한 화면에 옛 대화의 줄이 되살아난다.
+        self.cli_run: str = ""
+        self.cli_events: list[dict] = []
+        self.cli_sequence = 0
+
+        #: ★잡마다 **무엇이 나왔나**. 바깥 조수가 `generate_images` 로 넣은 잡의 결과를 `get_images` 로 받아 간다
+        #  (`agent.Tools._get_images`, 사용자 지시 2026-11-29). 자리는 넣는 순간 만든다. 묻는 쪽이
+        #  잡 id 를 받기 전에 그림이 먼저 나와도 빠지지 않게 하려는 것이다. 채우는 것은 방송이다 (`_note`).
+        #  `total` 은 그 잡이 만들 장 수다 (남은 장을 세는 데 쓴다).
+        self.outcomes: dict[str, dict] = {}
+
     # ── 큐 ──
     def add_job(self, request: Any, count: int) -> str:
         job_id = str(uuid.uuid4())[:8]
         # ★넣은 시각 — 검수가 「그 씬에 이미 있던 그림」과 「이번에 뽑은 그림」을 이것으로 가른다 (`store/workspace.ts` 의 `landed`).
         #   그림 기록의 `ts` 와 같은 모양이다 (문자열로 견준다)
-        self.queue.append({"id": job_id, "request": request, "count": count, "lane": self,
+        self.queue.append({"id": job_id, "request": request, "count": count,
                            "at": datetime.now().isoformat(timespec="seconds")})
         self.total_images += count
+        self.outcomes[job_id] = {"images": [], "errors": [], "end": None, "total": count, "ev": asyncio.Event()}
+        while len(self.outcomes) > OUTCOME_LIMIT:
+            self.outcomes.pop(next(iter(self.outcomes)))
         return job_id
 
     def get_next_job(self) -> dict | None:
@@ -94,76 +114,6 @@ class Lane:
         if running:
             self.cancel_current_job()
         return jobs, images, running
-
-    def busy(self) -> bool:
-        return self.is_processing or bool(self.queue)
-
-    def progress(self) -> dict:
-        return {
-            "completed": self.completed_images,
-            "total": self.total_images,
-            "queue_length": len(self.queue),
-            "current_cell": self.current_cell,
-            "name": self.name,
-        }
-
-    def status(self) -> dict:
-        return {
-            "queue_length": len(self.queue),
-            "current_job_id": self.current_job_id,
-            "is_processing": self.is_processing,
-            "queued_jobs": [{"id": j["id"], "count": j["count"]} for j in self.queue],
-            "completed_images": self.completed_images,
-            "total_images": self.total_images,
-            "name": self.name,
-        }
-
-
-class GenerationQueue:
-    def __init__(self) -> None:
-        #: 계정 id → 차선. ★지운 계정의 차선도 **돌던 것은 끝까지 돈다** — 토큰은 잡이 든 요청이 아니라
-        #  서버가 그때그때 계정에서 꺼내므로, 지워진 계정은 첫 계정으로 떨어진다 (`accounts.resolve`)
-        self.lanes: dict[str, Lane] = {}
-
-        #: client_id → WebSocket
-        self.clients: dict[str, Any] = {}
-
-        #: 재연결 동기화용. seq 는 1부터 증가한다.
-        self.recent_images: list[dict] = []
-        self.image_sequence = 0
-
-        #: ★CLI 조수가 흘리는 것도 **번호를 달아 남긴다** (2026-08-15).
-        #  예전에는 그냥 쏘고 말아서, 소켓이 잠깐만 끊겨도 그 사이 줄이 영영 사라졌다.
-        #  하필 끝을 알리는 `exit` 이 사라지면 화면은 「일하는 중…」에서 영원히 멈춘다 —
-        #  일은 다 끝났는데도. 실제로 그렇게 카드가 만들어진 줄 모르고 기다린 적이 있다.
-        #  ★버퍼는 **한 턴 것만** 담는다 (`start_cli_run` 이 비운다). 지난 턴을 남기면
-        #    재연결한 화면에 옛 대화의 줄이 되살아난다.
-        self.cli_run: str = ""
-        self.cli_events: list[dict] = []
-        self.cli_sequence = 0
-
-        #: ★잡마다 **무엇이 나왔나**. 바깥 조수가 `generate_images` 로 넣은 잡의 결과를 `get_images` 로 받아 간다
-        #  (`agent.Tools._get_images`, 사용자 지시 2026-11-29). 자리는 넣는 순간 만든다. 묻는 쪽이
-        #  잡 id 를 받기 전에 그림이 먼저 나와도 빠지지 않게 하려는 것이다. 채우는 것은 방송이다 (`_note`).
-        #  `total` 은 그 잡이 만들 장 수다 (남은 장을 세는 데 쓴다).
-        self.outcomes: dict[str, dict] = {}
-
-    # ── 차선 ──
-    def lane(self, lane_id: str, name: str = "") -> Lane:
-        """그 계정의 차선 — 없으면 만든다. 이름은 부를 때마다 최신으로 맞춘다 (개명이 따라오게)."""
-        ln = self.lanes.get(lane_id)
-        if ln is None:
-            ln = self.lanes[lane_id] = Lane(lane_id, name)
-        elif name:
-            ln.name = name
-        return ln
-
-    def add_job(self, request: Any, count: int, lane_id: str = "", lane_name: str = "") -> str:
-        job_id = self.lane(lane_id, lane_name).add_job(request, count)
-        self.outcomes[job_id] = {"images": [], "errors": [], "end": None, "total": count, "ev": asyncio.Event()}
-        while len(self.outcomes) > OUTCOME_LIMIT:
-            self.outcomes.pop(next(iter(self.outcomes)))
-        return job_id
 
     def _note(self, d: dict) -> None:
         """방송 하나를 그 잡의 결과에 옮겨 적는다. ★잡의 모든 소식이 `broadcast` 를 지나므로 여기 한 곳이다."""
@@ -201,37 +151,20 @@ class GenerationQueue:
         return o
 
     def all_jobs(self) -> list[dict]:
-        """대기 중인 잡과 **지금 도는 잡** 전부 (차선 순서)."""
-        out: list[dict] = []
-        for ln in self.lanes.values():
-            out.extend(ln.queue)
-            if ln.current_job:
-                out.append(ln.current_job)
+        """대기 중인 잡과 **지금 도는 잡** 전부."""
+        out: list[dict] = list(self.queue)
+        if self.current_job:
+            out.append(self.current_job)
         return out
 
-    def cancel_all(self, lane_id: str | None = None) -> tuple[int, int, bool]:
-        """차선 하나(`lane_id`)를, 없으면 **전부** 취소한다. 셋째 값은 「아직 올 장이 있는 차선이 있나」."""
-        lanes = [self.lanes[lane_id]] if lane_id and lane_id in self.lanes else (
-            [] if lane_id else list(self.lanes.values()))
-        jobs = images = 0
-        running = False
-        for ln in lanes:
-            j, i, r = ln.cancel_all()
-            jobs += j
-            images += i
-            running = running or r
-        return jobs, images, running
-
     def get_status(self) -> dict:
-        lanes = list(self.lanes.values())
         return {
-            "queue_length": sum(len(ln.queue) for ln in lanes),
-            "is_processing": any(ln.is_processing for ln in lanes),
-            "queued_jobs": [{"id": j["id"], "count": j["count"], "account": ln.id}
-                            for ln in lanes for j in ln.queue],
-            "completed_images": sum(ln.completed_images for ln in lanes),
-            "total_images": sum(ln.total_images for ln in lanes),
-            "lanes": {ln.id: ln.status() for ln in lanes},
+            "queue_length": len(self.queue),
+            "current_job_id": self.current_job_id,
+            "is_processing": self.is_processing,
+            "queued_jobs": [{"id": j["id"], "count": j["count"]} for j in self.queue],
+            "completed_images": self.completed_images,
+            "total_images": self.total_images,
             "image_sequence": self.image_sequence,
             "cli_run": self.cli_run,
             "cli_sequence": self.cli_sequence,
@@ -292,22 +225,17 @@ class GenerationQueue:
             self._unregister(client_id, ws)
 
     def progress(self) -> dict:
-        """전체 합계 + 차선별. ★합계는 **옛 화면**이 그대로 읽는 모양이다 (`completed/total/queue_length`).
-        `current_cell` 은 차선이 여럿이면 뜻이 없으므로 화면은 `lanes` 를 본다 — 첫 차선 것만 실어 둔다."""
-        lanes = list(self.lanes.values())
-        first = next((ln.current_cell for ln in lanes if ln.current_cell), None)
         return {
-            "completed": sum(ln.completed_images for ln in lanes),
-            "total": sum(ln.total_images for ln in lanes),
-            "queue_length": sum(len(ln.queue) for ln in lanes),
+            "completed": self.completed_images,
+            "total": self.total_images,
+            "queue_length": len(self.queue),
             # ★없으면 `None` — 화면은 그때만 옛 방식(맨 앞 대기 칸)으로 물러선다
-            "current_cell": first,
-            "lanes": {ln.id: ln.progress() for ln in lanes},
+            "current_cell": self.current_cell,
         }
 
 
-def generating_targets(q: Any) -> set[tuple[str, str]]:
-    """지금 **큐에 있거나 만들고 있는** (워크스페이스, 씬 그룹 id) 들 — 모든 차선을 본다.
+def generating_targets(q: GenerationQueue) -> set[tuple[str, str]]:
+    """지금 **큐에 있거나 만들고 있는** (워크스페이스, 씬 그룹 id) 들.
 
     ★★**큐는 넣을 때의 값을 그대로 들고 간다** — 워크스페이스·탭 이름·세트 이름·id 가 요청에
       박혀 있다 (`store/gen.ts` 의 `generateAll`). 그래서 생성 중에 그 탭·세트를 옮기면 도착한
@@ -316,13 +244,10 @@ def generating_targets(q: Any) -> set[tuple[str, str]]:
     ★★그래서 **옮기기를 거절한다** (사용자 결정 2026-08-28). 큐를 취소해서 풀 수 있는 문제가
       아니다 — *"nai api는 요청 보낸 거 취소 안 됨"* (사용자). 이미 나간 한 장은 어차피 온다.
       끝난 뒤에 옮기면 된다.
-    ★대기 중인 잡과 **지금 도는 잡**을 함께 본다. ★차선이 없는 옛 모양(`queue`·`current_job`)도 받는다."""
-    if hasattr(q, "all_jobs"):
-        jobs = q.all_jobs()
-    else:
-        jobs = list(getattr(q, "queue", []))
-        if getattr(q, "current_job", None):
-            jobs.append(q.current_job)
+    ★대기 중인 잡과 **지금 도는 잡**을 함께 본다 (`run_loop` 가 `current_job` 을 든다)."""
+    jobs = list(q.queue)
+    if q.current_job:
+        jobs.append(q.current_job)
     out: set[tuple[str, str]] = set()
     for j in jobs:
         qb = j.get("request")
@@ -340,38 +265,34 @@ def generating_targets(q: Any) -> set[tuple[str, str]]:
     return out
 
 
-async def _run_one(q: GenerationQueue, ln: Lane, process_job) -> None:
-    """차선 하나에서 잡 하나를 끝까지 돌린다. ★한 차선에 이것이 동시에 둘 돌면 안 된다 (`run_loop` 가 지킨다)."""
-    job = ln.get_next_job()
+async def _run_one(q: GenerationQueue, process_job) -> None:
+    """잡 하나를 끝까지 돌린다. ★이것이 동시에 둘 돌면 안 된다 (`run_loop` 가 기다렸다 부른다)."""
+    job = q.get_next_job()
     if not job:
         return
-    ln.is_processing = True
-    ln.current_job = job
-    ln.current_job_id = job["id"]
-    ln.cancel_current = False
+    q.is_processing = True
+    q.current_job = job
+    q.current_job_id = job["id"]
+    q.cancel_current = False
     try:
         await process_job(job)
     except Exception as e:  # 한 잡이 죽어도 루프는 계속 돈다
         print(f"[queue] job {job['id']} 실패: {e}")
         # ★남은 장은 안 나온다 — 총량을 완료에 맞춰 화면의 「돌고 있음」이 영영 안 남게 한다 (진행률도 실어 준다)
-        ln.total_images = ln.completed_images
+        q.total_images = q.completed_images
         # ★알리기 전에 비운다 — 그 뒤로는 방송이 없어 화면이 이 씬을 계속 「생성 중」으로 본다 (`server._process_job` 의 `job_done` ★★주)
-        ln.current_cell = None
-        await q.broadcast({"type": "job_error", "job_id": job["id"], "account": ln.id, "error": str(e),
-                           "progress": q.progress()})
-    ln.is_processing = False
-    ln.current_job = None
-    ln.current_cell = None
-    ln.current_job_id = None
-    ln.cancel_current = False
+        q.current_cell = None
+        await q.broadcast({"type": "job_error", "job_id": job["id"], "error": str(e), "progress": q.progress()})
+    q.is_processing = False
+    q.current_job = None
+    q.current_cell = None
+    q.current_job_id = None
+    q.cancel_current = False
 
 
 async def run_loop(q: GenerationQueue, process_job) -> None:
-    """큐 처리 루프. ★차선마다 **하나만** 돈다 — 차선이 여럿이면 그만큼 나란히 돈다."""
-    tasks: dict[str, asyncio.Task] = {}
+    """큐 처리 루프. ★한 번에 **하나만** 돈다."""
     while True:
-        for ln in list(q.lanes.values()):
-            t = tasks.get(ln.id)
-            if (t is None or t.done()) and ln.queue and not ln.is_processing:
-                tasks[ln.id] = asyncio.create_task(_run_one(q, ln, process_job))
+        if not q.is_processing and q.queue:
+            await _run_one(q, process_job)
         await asyncio.sleep(0.1)

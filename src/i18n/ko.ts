@@ -413,7 +413,6 @@ export const ko: Dict = {
 
   gen: {
     needToken: "설정에서 NAI 토큰을 넣어야 생성됩니다.",
-    accountHint: "이 워크스페이스가 쓰는 NAI 계정. 잔액과 요금이 이 계정 기준이고, 이미 큐에 넣은 것은 바꿔도 안 옮겨집니다.",
     perSlot: "씬당",
     slotsTimes: "씬 {s} × {p} = {t}장",
     /** 순차 생성 모드 — 인물 수가 한 칸 더 곱해진다 */
@@ -773,16 +772,19 @@ export const ko: Dict = {
     tokenEmpty: "pst-… 을 붙여 넣으세요",
     tokenHint:
       "novelai.net 에 로그인한 뒤 Account Settings 의 Get Persistent API Token 으로 발급받습니다. 저장한 값은 다시 보여 주지 않습니다.",
-    accounts: "NAI 계정",
-    accountsHint:
-      "계정을 여럿 두면 워크스페이스마다 고를 수 있고, 계정마다 따로 생성됩니다. 이름은 자동으로 붙고 칸에서 고칠 수 있습니다. 저장한 토큰은 다시 보여 주지 않습니다.",
-    accountAdd: "추가",
-    accountReplace: "토큰 교체",
-    accountAdded: "계정을 추가했습니다: {name}",
-    accountReplaced: "토큰을 바꿨습니다",
-    accountRemoved: "계정을 지웠습니다",
-    accountDelete: "「{name}」 계정을 지울까요?",
-    accountDeleteBody: "이 계정을 쓰던 워크스페이스는 첫 계정으로 넘어갑니다. 이 계정으로 대기 중인 생성은 취소되고, 지금 만드는 한 장만 나옵니다.",
+    token: "NAI 토큰",
+    tokenSet: "저장돼 있습니다. 바꾸려면 새로 붙여 넣으세요",
+    tokenSaved: "토큰을 저장했습니다",
+    tokenRemoved: "토큰을 지웠습니다",
+    tokenDelete: "NAI 토큰을 지울까요?",
+    tokenDeleteBody: "다시 넣기 전까지 생성이 되지 않습니다.",
+    tokenChoice: "남길 NAI 계정 선택",
+    tokenChoiceBody: "NovelAI 약관에 따라 이제 NAI 토큰은 하나만 저장합니다. 선택한 계정의 토큰만 남고 나머지는 지워집니다. 선택하기 전에는 첫 계정을 씁니다.",
+    tokenChoiceLine: "{name}: {tier} · {anlas} Anlas",
+    tokenChoiceFailed: "{name}: 구독 정보를 읽지 못했습니다",
+    tokenChoiceNoSub: "구독 없음",
+    tokenChoiceLater: "나중에",
+    tokenKept: "{name} 토큰만 남겼습니다",
     engineCli: "로컬 CLI",
     engineCliSub: "{n}개 사용 가능",
     engineApi: "API 키",

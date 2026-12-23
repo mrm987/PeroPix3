@@ -294,10 +294,6 @@ export type Spec = {
     /** ★검수 판정 — 별표처럼 **경로로** 적는다. 그래서 경로가 바뀌는 자리(개명 · 되살리기 · 옮기기)마다 함께 옮긴다 */
     judge?: Record<string, Judge>;
   };
-  /** ★★**이 워크스페이스가 쓰는 NAI 계정** (사용자 결정 2026-09-02). 잔액·요금·큐 차선이 전부 이것을
-   *  따른다 (`store/accounts`). 없거나 지워진 계정이면 **첫 계정**이다 — 옛 워크스페이스는 값이 없다.
-   *  ★큐는 **넣을 때의 계정**을 들고 간다 — 여기를 바꿔도 이미 넣은 것은 안 옮겨진다 (1안). */
-  account?: string;
 };
 
 export type WsInfo ={ name: string; id?: string | null; updatedAt?: string | null };
@@ -458,8 +454,6 @@ type S = {
   /** 이름을 바꾸고 그 탭의 그림을 새 이름의 폴더로 옮긴다 (`renamePlace`). 못 바꿨으면 그 이유를 준다 */
   renameTab: (id: string, name: string) => Promise<string | null>;
   removeTab: (id: string) => void;
-  /** 이 워크스페이스가 쓸 NAI 계정 (`Spec.account`). ★이미 큐에 넣은 것은 안 따라온다 */
-  setAccount: (id: string) => void;
   /** ★★**줄에 늘어선 것은 끌어서 차례를 바꾼다** (사용자 지시 2026-08-24).
    *  셋 다 `to` 는 칸이 아니라 **틈 번호**다 (`lib/moveTo` 의 규약, `useReorder` 가 그렇게 준다).
    *  ★`moveSceneGroup` 의 `from`·`to` 는 **지금 탭에 보이는 세트**의 번호다 — 화면에 안 보이는
@@ -730,11 +724,8 @@ async function generating(groupIds: Set<string>): Promise<boolean> {
      (`runRenumber` 가 `gen.ts` 를 부르는 방식과 같다). */
   const { useQueue } = await import("./queue");
   const q = useQueue.getState();
-  // ★차선(계정)마다 「지금 만드는 씬」이 하나씩이다 (2026-09-02) — 전부 본다. 옛 백엔드면 하나뿐이다
-  const cur = q.progress.lanes
-    ? Object.values(q.progress.lanes).map((l) => l.current_cell?.scene_group_id ?? null)
-    : [q.progress.current_cell?.scene_group_id ?? null];
-  return q.pending.some((x) => !!x.groupId && groupIds.has(x.groupId)) || cur.some((c) => !!c && groupIds.has(c));
+  const cur = q.progress.current_cell?.scene_group_id ?? null;
+  return q.pending.some((x) => !!x.groupId && groupIds.has(x.groupId)) || (!!cur && groupIds.has(cur));
 }
 
 /** 씬 그룹 하나를 **다른 탭 밑으로** 옮긴 spec — **화면용 임시 상태**다 (`moveGroupToTab`).
@@ -968,8 +959,15 @@ const newSpec = (name: string): Spec => ({
   selection: { starred: [] },
 });
 
+/** 다중 NAI 계정 시절(3.8.9 전)의 `account` 를 뗀다 — 계정은 하나라 읽는 곳이 없다 (사용자 결정 2026-12-23) */
+function dropAccount(spec: Spec): Spec {
+  if (!("account" in spec)) return spec;
+  const { account: _gone, ...rest } = spec as Spec & { account?: unknown };
+  return rest;
+}
+
 /** 서버에서 온 워크스페이스를 지금 구조로 — 층과 프롬프트(`liftLayers`)에 이어 검수의 「다시」(`adoptRedo`)를 옮긴다 */
-const migrate = (spec: Spec, records: Rec[] | undefined): Spec => adoptRedo(liftLayers(spec), records ?? []);
+const migrate = (spec: Spec, records: Rec[] | undefined): Spec => adoptRedo(liftLayers(dropAccount(spec)), records ?? []);
 
 /** 옛 워크스페이스를 새 구조로 옮긴다 — **탭에 프롬프트가 없으면 spec.prompt 를 씨앗으로.**
  *  ★조용히 버리지 않는다. 예전 워크스페이스의 프롬프트가 사라지면 사용자가 알아챌 방법이 없다. */
@@ -1941,13 +1939,6 @@ export const useWs = create<S>((set, get) => ({
     // ★탭을 옮기면 그 탭의 것을 화면에 올리는 것만으로 여기가 불린다 — 같은 값이면 저장을 부르지 않는다
     if (!spec || !tab || JSON.stringify(tab.inputs) === JSON.stringify(inputs)) return;
     set({ spec: { ...spec, tabs: spec.tabs!.map((c) => (c.id === tabId ? { ...c, inputs } : c)) } });
-    queueSave(get);
-  },
-
-  setAccount(id) {
-    const spec = get().spec;
-    if (!spec || spec.account === id) return;
-    set({ spec: { ...spec, account: id } });
     queueSave(get);
   },
 

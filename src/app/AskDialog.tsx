@@ -52,7 +52,7 @@ export function AskDialog() {
             {cur.body}
           </span>
         )}
-        <div style={{ display: "flex", gap: "var(--sp-2)", justifyContent: "flex-end" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", justifyContent: "flex-end" }}>
           <button data-ask-cancel onClick={() => answer(false)} style={btn}>
             {cur.cancel}
           </button>
