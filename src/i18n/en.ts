@@ -1254,6 +1254,8 @@ export const en = {
     feather: "Soften",
     steamBright: "Brightness",
     steamAlpha: "Opacity",
+    steam2Layers: "Density",
+    steam2LayersHint: "How many layers of steam are stacked. Lower values let the original show through between the puffs.",
     steamFade: "Gradient",
     steamFadeHint: "Higher values start the fade further inside. The covered area stays the same; very high values may leave the painted edge less covered.",
     peek: "Peek",

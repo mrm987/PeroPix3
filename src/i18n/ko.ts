@@ -1282,6 +1282,8 @@ export const ko: Dict = {
     feather: "부드럽게",
     steamBright: "밝기",
     steamAlpha: "진하기",
+    steam2Layers: "진하기",
+    steam2LayersHint: "김을 겹쳐 칠하는 횟수입니다. 낮을수록 김 사이로 원래 그림이 비칩니다.",
     steamFade: "경사",
     steamFadeHint: "올릴수록 안개가 안쪽부터 서서히 옅어집니다. 칠한 넓이는 그대로이고, 많이 올리면 칠한 가장자리가 덜 가려질 수 있습니다.",
     peek: "들춰보기",

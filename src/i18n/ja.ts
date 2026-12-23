@@ -1251,6 +1251,8 @@ export const ja: Dict = {
     feather: "やわらかさ",
     steamBright: "明るさ",
     steamAlpha: "濃さ",
+    steam2Layers: "濃さ",
+    steam2LayersHint: "湯気を重ねる回数です。低いほど湯気の隙間から元の絵が透けます。",
     steamFade: "グラデーション",
     steamFadeHint: "上げるほど内側から徐々に薄くなります。塗った範囲は変わらず、上げすぎると塗った縁の覆いが弱くなることがあります。",
     peek: "のぞき見",

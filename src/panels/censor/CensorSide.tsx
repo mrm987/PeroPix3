@@ -7,6 +7,7 @@ import { BRUSH_MAX, useCensor, type Tool } from "../../store/censor";
 import { useCensorView, bumpZoom, setFit, setZoom } from "../../store/censorView";
 import { fitScale, percent } from "../../lib/zoomView";
 import { isEmpty, type Shape } from "../../lib/censorMask";
+import { LAYERS_MAX, LAYERS_MIN } from "../../lib/steam2";
 import { card, box, on, num, dropFocus, Hint, Line, Sec } from "./ui";
 
 /** 오른쪽 기둥. **탭마다 다른 것을 묻는다** (v2 `censor-side-panel`).
@@ -317,18 +318,22 @@ export function CensorSide() {
           )}
           {(c.method === "steam" || c.method === "steam2") && (
             <>
-              {/* ★v2 의 슬라이더 둘 (`steamBrightness`·`steamAlpha`) — 스팀에만 뜻이 있다. 스팀2 도 같은 두 값을 쓴다
-                  (밝기는 김과 메운 바탕에 섞는 흰색의 밝기, 진하기는 김의 진하기) */}
+              {/* ★v2 의 슬라이더 둘 (`steamBrightness`·`steamAlpha`) — 스팀에만 뜻이 있다. 스팀2 는 밝기를 같이 쓰고,
+                  진하기는 김을 겹쳐 찍는 판 수다 (`steam2Layers`, 사용자 결정 2026-12-23: *"진하기를 얼마나 할지 조정하는 옵션"*) */}
               <Line label={t("censor.steamBright")}>
                 <input type="range" data-censor-steam-bright min={0} max={100} value={c.steamBright}
                   onChange={(e) => c.tune({ steamBright: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
                 <span style={num}>{c.steamBright}</span>
               </Line>
-              <Line label={t("censor.steamAlpha")}>
+              {c.method === "steam" ? <Line label={t("censor.steamAlpha")}>
                 <input type="range" data-censor-steam-alpha min={0} max={100} value={c.steamAlpha}
                   onChange={(e) => c.tune({ steamAlpha: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
                 <span style={num}>{c.steamAlpha}</span>
-              </Line>
+              </Line> : <Line label={t("censor.steam2Layers")} help={t("censor.steam2LayersHint")}>
+                <input type="range" data-censor-steam2-layers min={LAYERS_MIN} max={LAYERS_MAX} step={0.5} value={c.steam2Layers}
+                  onChange={(e) => c.tune({ steam2Layers: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
+                <span style={num}>{c.steam2Layers}</span>
+              </Line>}
               {/* ★「경사」— 자락의 100% 시작점을 안쪽으로 당긴다. 칠한 넓이는 그대로 (사용자 결정 2026-09-06:
                   끝을 늘리면 영역이 넓어지므로 시작점을 밀고, 별도 수치로 조절). 스팀2 에는 자락이 없어서 없다 */}
               {c.method === "steam" && <Line label={t("censor.steamFade")} help={t("censor.steamFadeHint")}>
@@ -348,12 +353,13 @@ export function CensorSide() {
               이상함. 올릴수록 부드러워짐"* · *"다른 옵션의 「부드럽기」라는 건 없는데?"*).
               스팀에만 「거칠기」라는 딴 이름으로 서 있었는데, 값은 처음부터 **같은 하나**였고
               (`feather`) 올릴수록 부드러워지므로 이름이 방향까지 거꾸로였다. 설명도 걷었다 —
-              이름이 방향을 말하면 설명이 필요 없다. */}
-          <Line label={t("censor.feather")}>
+              이름이 방향을 말하면 설명이 필요 없다.
+              ★스팀2 에는 없다 — 김만 그리므로 흐릴 테두리가 없다 */}
+          {c.method !== "steam2" && <Line label={t("censor.feather")}>
             <input type="range" data-censor-feather min={0} max={50} value={c.feather}
               onChange={(e) => c.tune({ feather: Number(e.target.value) }, "draw")} style={{ flex: 1 }} />
             <span style={num}>{c.feather}</span>
-          </Line>
+          </Line>}
           {/* ★★들춰보기도 **모든 방식 공통**이다 (사용자 지시 2026-08-23: *"박스 이동할때 뒤가
               보이는건 모든 검열방식에 공통 스펙"*). 덮개를 옅게 하는 동작은 처음부터 방식을
               가리지 않았는데(`CensorStage` 의 `opacity`), 슬라이더만 스팀 안에 갇혀 있어

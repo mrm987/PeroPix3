@@ -1,13 +1,14 @@
-/** 스팀2: 칠한 곳을 **주변 색으로 메우고**, 그 위에 **김 그림을 반투명하게 여러 장 겹친다**.
+/** 스팀2: 칠한 곳 위에 **김 그림을 반투명하게 여러 장 겹친다**. 바탕은 깔지 않는다.
  *
  *  ★★사용자 결정 2026-12-22: 지금 스팀(`steam.ts`)은 그대로 두고 방식을 하나 더 둔다 (*"현재 스팀은 두고 이걸 스팀2로"*).
- *    목표는 애니메이션의 온천 하얀 김이다. 시안 비교에서 정한 것:
- *    · 흰 바닥을 깔지 않는다. 흰 바닥 위에 김을 얹으면 *"흰네모에 주변만 좀 안개"* 가 된다.
- *      그래서 칠한 곳의 원래 그림은 지우고 **칠한 곳 바깥의 색이 안쪽으로 번진 바탕**으로 메운다 (`pushPull`).
- *      김이 반투명해도 그 아래에 원래 그림이 남지 않는다.
- *    · 메운 바탕이 넓을수록 어색해서, 넓은 곳일수록 흰색을 많이 섞는다 (`whiten`, 사용자 선택 「많이」).
+ *    목표는 애니메이션의 온천 하얀 김이다.
  *    · 김 한 장의 크기는 칠한 폭 70px 에서 멈춘다. 간격도 그 크기를 따라야 넓은 곳이 성기지 않고,
  *      넓은 곳 안쪽은 김이 사방에서 겹치므로 간격을 조금 더 벌려 좁은 곳과 진하기를 맞춘다 (`gapOf`).
+ *  ★★사용자 결정 2026-12-23: **바탕 없이 김만** 쓰고, 「진하기」는 김을 몇 판 겹쳐 찍을지(1~4)다.
+ *    처음에는 칠한 곳을 바깥 색으로 메운 바탕을 깔았는데, 어두운 피부와 밝은 피부가 섞인 자리에서 바탕이
+ *    어둡게 고여 칠한 모양이 드러났다 (사용자 제보). 김만 겹치면 칠한 경계가 따로 보이지 않는다.
+ *    대신 판이 적으면 원래 그림이 김 사이로 비친다 (사용자 그림 실측: 1판 최대 51~53% · 3판 9~20% · 4판 3~11%).
+ *    다음 판은 원본 좌표를 옮긴 격자에서 고르므로(`layerMap`) 김 자리 · 크기 · 회전이 앞 판과 다르다.
  *  ★김 그림: OpenGameArt 「Clouds with Transparency」(WickedInsignia, CC0) 의 FX_CloudAlpha01.
  *    (60,300)-(1950,1700) 을 잘라 512×380 으로 줄이고 알파를 2.5배 한 회색 그림이다 (`public/steam2-cloud.png`).
  *  ★★김을 찍는 자리는 **원본 그림 좌표의 격자**에서 정한다 (`LATTICE`). 순서 · 크기 · 회전도 그 격자 점의 해시로 정하므로,
@@ -16,10 +17,12 @@
  *  여기는 순수 계산만 둔다 (그림 불러오기 `steam2Ready` 만 DOM 을 쓴다). 그리는 것은 `censorRender` 다.
  */
 import { capThick, edt, localThick } from "./steam.ts";
-import { makeNoise } from "./noise.ts";
 
 /** 김 한 장의 진하기 (그림의 알파에 곱한다) */
 export const PUFF_ALPHA = 0.6;
+/** 「진하기」(겹쳐 찍는 판 수)의 범위 */
+export const LAYERS_MIN = 1;
+export const LAYERS_MAX = 4;
 /** 김 그림 높이의 이 비율이 그 자리의 칠한 폭이 되게 키운다 */
 const PUFF_FIT = 0.7;
 /** 김 한 장의 크기 상한: 칠한 폭이 이보다 넓어도 이 폭에 맞춘 크기로 찍는다 (원본 px) */
@@ -31,12 +34,6 @@ const GAP_EDGE = 0.35;
 const GAP_IN = 0.4;
 /** 칠한 폭이 `PUFF_MAX` 를 넘는 몫의 이 비율만큼 간격을 더 벌린다 (넓은 곳 안쪽은 사방에서 겹친다) */
 const GAP_WIDE = 0.4;
-/** 메운 바탕에 섞는 흰색의 최대 비율 */
-export const WHITE = 0.7;
-/** 넓은 곳인지 보는 반지름 (원본 px): 이 둘레가 얼마나 칠해졌나 */
-const WHITE_R = 22;
-/** 경계에서 이만큼 들어가는 동안 흰색이 0 에서 늘어난다 (원본 px). 경계에서는 주변 색과 이어진다 */
-const WHITE_EDGE = 14;
 /** 찍는 자리 후보의 격자 간격 (원본 px) */
 const LATTICE = 4;
 /** 간격에 한 번 더 곱한다. 시안은 칠한 픽셀 전부를 후보로 두어 자리가 끝까지 찼고, 4px 격자 후보는 그보다 덜 차서
@@ -194,8 +191,23 @@ export function steam2Puffs(reg: Steam2Region, m: GridMap): Puff[] {
   return out;
 }
 
-/** 김을 `from` 부터 `to` 전까지 찍는다. `keep` 은 픽셀마다 「아직 안 덮인 몫」(처음 1) */
-export function steam2Stamp(keep: Float32Array, m: GridMap, puffs: Puff[], from: number, to: number, t: Steam2Tex) {
+/** 「진하기」를 판마다의 진하기로. 소수면 마지막 판을 그 몫만큼 옅게 찍는다 (2.5 → 0.6 · 0.6 · 0.3) */
+export function layerAlphas(n: number): number[] {
+  const v = Math.min(LAYERS_MAX, Math.max(LAYERS_MIN, n));
+  const out: number[] = [];
+  for (let k = 0; k < Math.ceil(v); k++) out.push(PUFF_ALPHA * Math.min(1, v - k));
+  return out;
+}
+
+/** k 번째 판의 격자. 원본 좌표를 옮겨 고르므로 김 자리 · 크기 · 회전이 앞 판과 다르다 (0 은 그대로).
+ *  옮기는 양이 원본 px 라 작업 격자의 해상도가 달라도 같은 자리에 선다 */
+export const layerMap = (m: GridMap, k: number): GridMap =>
+  (k ? { ...m, ox: m.ox + k * 997.37, oy: m.oy + k * 613.71 } : m);
+
+/** 김을 `from` 부터 `to` 전까지 찍는다. `keep` 은 픽셀마다 「아직 안 덮인 몫」(처음 1). `alpha` 는 한 장의 진하기 */
+export function steam2Stamp(
+  keep: Float32Array, m: GridMap, puffs: Puff[], from: number, to: number, t: Steam2Tex, alpha = PUFF_ALPHA,
+) {
   const { w, h } = m;
   const g = gridScale(m);
   const TW = t[0].w, TH = t[0].h;
@@ -223,105 +235,9 @@ export function steam2Stamp(keep: Float32Array, m: GridMap, puffs: Puff[], from:
         if (u < 0 || v < 0 || u >= tw - 1 || v >= tht - 1) continue;
         const ux = Math.floor(u), vy = Math.floor(v), fx = u - ux, fy = v - vy, i = vy * tw + ux;
         const a0 = ta[i] + (ta[i + 1] - ta[i]) * fx, a1 = ta[i + tw] + (ta[i + tw + 1] - ta[i + tw]) * fx;
-        const a = (a0 + (a1 - a0) * fy) * PUFF_ALPHA;
+        const a = (a0 + (a1 - a0) * fy) * alpha;
         if (a > 0) keep[y * w + x] *= 1 - a;
       }
     }
   }
-}
-
-/** 모르는 픽셀을 아는 픽셀의 색으로 메운다 (push-pull). `rgba` 는 격자 크기의 RGBA, `known` 이 1 인 픽셀만 읽는다.
- *  RGB 를 돌려준다. 아는 픽셀이 하나도 없으면 null */
-export function pushPull(rgba: ArrayLike<number>, known: Uint8Array, w: number, h: number): Float32Array | null {
-  type Lv = { w: number; h: number; c: Float32Array; a: Float32Array };
-  const base: Lv = { w, h, c: new Float32Array(w * h * 3), a: new Float32Array(w * h) };
-  for (let i = 0; i < w * h; i++) {
-    if (!known[i]) continue;
-    base.a[i] = 1;
-    for (let k = 0; k < 3; k++) base.c[i * 3 + k] = rgba[i * 4 + k];
-  }
-  const lv: Lv[] = [base];
-  while (lv[lv.length - 1].w > 1 || lv[lv.length - 1].h > 1) {
-    const P = lv[lv.length - 1], W2 = Math.ceil(P.w / 2), H2 = Math.ceil(P.h / 2);
-    const N: Lv = { w: W2, h: H2, c: new Float32Array(W2 * H2 * 3), a: new Float32Array(W2 * H2) };
-    for (let y = 0; y < H2; y++) {
-      for (let x = 0; x < W2; x++) {
-        const o = y * W2 + x;
-        for (let dy = 0; dy < 2; dy++) {
-          for (let dx = 0; dx < 2; dx++) {
-            const j = Math.min(P.h - 1, 2 * y + dy) * P.w + Math.min(P.w - 1, 2 * x + dx);
-            N.a[o] += P.a[j] / 4;
-            for (let k = 0; k < 3; k++) N.c[o * 3 + k] += P.c[j * 3 + k] / 4;
-          }
-        }
-      }
-    }
-    lv.push(N);
-  }
-  const top = lv[lv.length - 1];
-  if (top.a[0] <= 0) return null;
-  // 거친 판부터 내려오며, 덜 아는 몫을 위 판의 색으로 채운다 (색은 아는 몫을 곱한 값으로 들고 다닌다)
-  let f = new Float32Array(3);
-  for (let k = 0; k < 3; k++) f[k] = top.c[k] / top.a[0];
-  for (let l = lv.length - 2; l >= 0; l--) {
-    const L = lv[l], U = lv[l + 1], out = new Float32Array(L.w * L.h * 3);
-    for (let y = 0; y < L.h; y++) {
-      const uy = Math.max(0, Math.min(U.h - 1, (y + 0.5) / 2 - 0.5));
-      const y0 = Math.floor(uy), y1 = Math.min(U.h - 1, y0 + 1), fy = uy - y0;
-      for (let x = 0; x < L.w; x++) {
-        const ux = Math.max(0, Math.min(U.w - 1, (x + 0.5) / 2 - 0.5));
-        const x0 = Math.floor(ux), x1 = Math.min(U.w - 1, x0 + 1), fx = ux - x0;
-        const i = y * L.w + x, a = Math.min(1, L.a[i]);
-        for (let k = 0; k < 3; k++) {
-          const v00 = f[(y0 * U.w + x0) * 3 + k], v10 = f[(y0 * U.w + x1) * 3 + k];
-          const v01 = f[(y1 * U.w + x0) * 3 + k], v11 = f[(y1 * U.w + x1) * 3 + k];
-          const up = (v00 + (v10 - v00) * fx) * (1 - fy) + (v01 + (v11 - v01) * fx) * fy;
-          out[i * 3 + k] = L.c[i * 3 + k] + (1 - a) * up;
-        }
-      }
-    }
-    f = out;
-  }
-  return f;
-}
-
-/** 상자 흐림 한 번 (가로 · 세로, 끝 값을 늘려 쓴다) */
-function boxBlur(src: Float32Array, w: number, h: number, R: number) {
-  let g = src;
-  for (const [st, len, ln, ls] of [[1, w, h, w], [w, h, w, 1]]) {
-    const o = new Float32Array(w * h);
-    for (let l = 0; l < ln; l++) {
-      const b = l * ls;
-      let sum = 0;
-      for (let k = -R; k <= R; k++) sum += g[b + Math.max(0, Math.min(len - 1, k)) * st];
-      for (let k = 0; k < len; k++) {
-        o[b + k * st] = sum / (2 * R + 1);
-        sum += g[b + Math.min(len - 1, k + R + 1) * st] - g[b + Math.max(0, k - R) * st];
-      }
-    }
-    g = o;
-  }
-  return g;
-}
-
-/** 메운 바탕에 섞을 **흰색의 비율** (픽셀마다 0..1). 둘레가 넓게 칠해진 곳일수록 크고, 칠한 경계에서는 0 이다 */
-export function whiteMix(reg: Steam2Region, m: GridMap, seed: number): Float32Array {
-  const { w, h } = m;
-  const R = Math.max(1, Math.round(WHITE_R * gridScale(m)));
-  let b = Float32Array.from(reg.inside);
-  for (let p = 0; p < 3; p++) b = boxBlur(b, w, h, R);
-  const n = makeNoise(seed + 401);
-  const ss = (e0: number, e1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const oy = m.oy + (y + 0.5) / m.ky;
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!reg.inside[i]) continue;
-      const ox = m.ox + (x + 0.5) / m.kx;
-      const nv = (n(ox / 70, oy / 70) + 0.5 * n(ox / 35, oy / 35)) / 1.5;
-      out[i] = Math.max(0, Math.min(1, WHITE * ss(0.5, 0.95, b[i]) * ss(0, WHITE_EDGE, reg.din[i]) * (1 + 0.25 * nv)));
-    }
-  }
-  return out;
 }
