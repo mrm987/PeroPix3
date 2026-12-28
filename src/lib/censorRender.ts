@@ -15,7 +15,7 @@
  *
  *  박스를 끄는 동안 일어나는 일은 `drawImage` 몇 번과 경로 채우기 하나뿐이다.
  */
-import { fadeStartOf, haloReach, plateRGBA, prepRegion, regionCoverRows } from "./steam.ts";
+import { fadeStartOf, haloReach, plateRGBA, prepRegionSteps, regionCoverRows } from "./steam.ts";
 import { makeNoise } from "./noise.ts";
 import { methodIndex, rectEmpty, type Mask, type Rect } from "./censorMask.ts";
 import { drawBlurred } from "./canvasFilter.ts";
@@ -697,11 +697,18 @@ export class CensorRenderer {
     const entry: BlobEntry = { x0, y0, W, H, k: kg, gw, gh, sx, sy, cover: new Uint8Array(gw * gh), full: !quick };
     const v = methodIndex("steam");
     let cloud: RegionCloud | null = null;
+    let prep: Generator<void, RegionCloud, void> | null = null;
     let row = 0;
     const ROWS = 16;
     return {
       entry, pieces: gItems.length,
       step: () => {
+        if (prep) {
+          // ② 의 다음 단계. ★★한 단계씩이다 (`prepRegionSteps` 의 ★★주)
+          const r = prep.next();
+          if (r.done) { cloud = r.value; prep = null; }
+          return false;
+        }
         if (!cloud) {
           // ① 격자에 영역을 찍는다 — 이 덩어리의 상자 안이면서 마스크가 켜진 자리 (다른 덩어리는 안 들어온다).
           //    마스크가 없으면(비상) 조각 사각형 그대로
@@ -719,7 +726,7 @@ export class CensorRenderer {
             }
           }
           // ② 거리장·굵기·노이즈. 씨앗은 첫 조각의 것 (자라도 왼쪽 위 씨앗이라 그대로)
-          cloud = prepRegion(inside, gw, gh, gItems[0].b.seed, s.feather, kg * scale, ex * kg, fadeStartOf(s.steamFade));
+          prep = prepRegionSteps(inside, gw, gh, gItems[0].b.seed, s.feather, kg * scale, ex * kg, fadeStartOf(s.steamFade));
           return false;
         }
         // ③ 줄 묶음마다 덮임

@@ -508,8 +508,22 @@ export function localThick(depth: Float32Array, w: number, h: number, r: number,
 export function prepRegion(
   inside: Uint8Array, w: number, h: number, seed: number, feather: number, gridPerImage: number, shift = 0, start = FADE_START,
 ): RegionCloud {
+  const g = prepRegionSteps(inside, w, h, seed, feather, gridPerImage, shift, start);
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** `prepRegion` 을 몇 번에 나눠 한다. `next()` 한 번이 한 단계이고 끝나면 구름을 돌려준다.
+ *  ★★뒤에서 굽는 쪽(`censorRender.prepBlob`)은 한가한 틈마다 한 단계씩 부른다 (게스트 실측 2026-12-28: 한 번에 하면 35ms 걸려
+ *    손을 뗀 후 화면이 한 번 멈췄다). 단계마다 10ms 안팎이다 */
+export function* prepRegionSteps(
+  inside: Uint8Array, w: number, h: number, seed: number, feather: number, gridPerImage: number, shift = 0, start = FADE_START,
+): Generator<void, RegionCloud, void> {
   const dOut = edt(inside, w, h, 1);
   const dIn = edt(inside, w, h, 0);
+  yield;
   const signed = new Float32Array(w * h);
   let rMax = 0;
   for (let i = 0; i < w * h; i++) {
@@ -525,6 +539,7 @@ export function prepRegion(
   const depth = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) if (inside[i]) depth[i] = Math.sqrt(dIn[i]);
   const rl = localThick(depth, w, h, Math.ceil(Rc), Rc);
+  yield;
   /* ★★거리장의 등고선 모서리를 둥글린다 (사용자 지적 2026-09-06: *"박스는 X 자로 줄어들어. 대각선 부분만 좀 더
      진하게 남아 있음"*). 상자 안쪽 거리는 「가장 가까운 변까지」라 등고선이 모서리가 뾰족한 작은 사각형들이고,
      같은 반지름의 원으로 보면 대각선 쪽이 더 깊어 속이 X 자로 남는다. 부호 있는 거리장을 굵기의 반(σ = R/2)
@@ -533,6 +548,7 @@ export function prepRegion(
   for (let i = 0; i < w * h; i++) if (inside[i] && rl[i] < minRl) minRl = rl[i];
   const raw = minRl < Rc ? signed.slice() : null;
   blurField(signed, w, h, Rc / 2);
+  yield;
   // ★밖은 흐리지 않은 **실제 거리**로 되돌린다 — 경계 밖 자락은 칠한 경계까지의 거리만으로 정한다 (`HALO_R`).
   //   흐린 값은 둥근 영역의 밖에서 거리를 부풀려(볼록한 꼴) 같은 바깥 경계라도 굵기마다 자락이 달라졌다
   for (let i = 0; i < w * h; i++) if (!inside[i]) signed[i] = Math.sqrt(dOut[i]) - 0.5;
@@ -544,6 +560,7 @@ export function prepRegion(
     for (let s = Rc / 4; s >= 1 && sig[sig.length - 1] > minRl / 2; s /= 2) {
       const b = raw.slice();
       blurField(b, w, h, s);
+      yield;
       sig.push(s);
       lv.push(b);
     }
@@ -616,6 +633,7 @@ export function prepRegion(
      캐시). 픽셀마다 세 옥타브를 돌리면 200×120 격자에 50ms 였다 — 손을 뗀 프레임이 튄다. 밭의 축척은
      `res/2·ff` 이므로 격자 px 를 그 비로 밭 px 로 옮겨 읽는다 (밭보다 넓으면 거울처럼 접어 이어 붙인다). */
   const res = 256;
+  yield;
   const field = noiseField(seed, feather, res);
   return { w, h, R, Rc, k, halo, signed, inside, rl, ul, den, ell, en: field.en, res, fieldScale: ((res / 2) * ff) / ns, strength, shift, start };
 }
