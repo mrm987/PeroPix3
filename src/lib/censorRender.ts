@@ -21,7 +21,7 @@ import { methodIndex, rectEmpty, type Mask, type Rect } from "./censorMask.ts";
 import { drawBlurred } from "./canvasFilter.ts";
 import type { RegionCloud } from "./steam.ts";
 import {
-  layerAlphas, layerMap, STEAM2_REACH, steam2Puffs, steam2Ready, steam2Region, steam2Stamp, steam2Tex,
+  layerAlphas, layerMap, STEAM2_REACH, steam2Depth, steam2Puffs, steam2Ready, steam2RegionOf, steam2Stamp, steam2Tex,
   type GridMap, type Puff,
 } from "./steam2.ts";
 
@@ -36,6 +36,8 @@ export type Scene = {
   overlay?: RenderBox[][];
   /** 끄는 동안 **이번 획이 손댄 사각형** — 옮겨 둔 알파 판을 이 안만 다시 쓴다 (나머지 방식) */
   dirty?: Rect;
+  /** 손을 뗀 직후의 그리기다. 새로 구울 스팀 덩어리가 있으면 캔버스를 그대로 두고 뒤에서 굽는다 (`holdBake`) */
+  hold?: boolean;
 };
 
 export type CoverSettings = {
@@ -157,6 +159,27 @@ function bboxOf(rs: number[][]) {
   return { x0, y0, W: Math.max(1, x1 - x0), H: Math.max(1, y1 - y0) };
 }
 
+/** 사각형끼리 닿으면(`slack` px 틈까지) 한 무리다. 무리마다 사각형 번호들을 돌려준다 */
+function union(rs: number[][], slack: number) {
+  const parent = rs.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < rs.length; i++) {
+    const a = rs[i];
+    for (let j = i + 1; j < rs.length; j++) {
+      const b = rs[j];
+      if (a[0] <= b[2] + slack && b[0] <= a[2] + slack && a[1] <= b[3] + slack && b[1] <= a[3] + slack) parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (let i = 0; i < rs.length; i++) {
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(i);
+    else groups.set(r, [i]);
+  }
+  return groups;
+}
+
 /** 한가한 틈에 한 걸음 — 뒤에서 굽기용. 없는 환경이면 타이머로 */
 const idle = (fn: () => void) => {
   const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
@@ -239,11 +262,12 @@ export class CensorRenderer {
    *    넘기면 열쇠가 프레임마다 바뀌어 지금까지 그은 획 전체를 매 프레임 다시 구웠다 (측정: 832×1216 에서 획 끝 30~60ms).
    *    얼린 조각은 열쇠가 그대로라 굽기가 없고, 자라는 마지막 조각만 굽는다.
    *  ★겹친 자리는 최대값이 아니라 그냥 덧그려져 조금 밝을 수 있다 (조각이 만나는 자리도 같다). 끄는 동안(옅게 보이는 때)뿐이다.
-   *  ★나머지 방식은 비트맵을 그대로 그리므로 얹을 것이 없다 — 획이 손댄 만큼만 비용이 든다. */
+   *  ★나머지 방식은 비트맵을 그대로 그리므로 얹을 것이 없다 — 획이 손댄 만큼만 비용이 든다.
+   *  캔버스를 새로 그렸으면 true 다 (`scene.hold` 로 그대로 두었으면 false). */
   draw(
     target: HTMLCanvasElement, scene: Scene, s: CoverSettings,
     scale: number, withBase = false, quick = false, sync = false,
-  ) {
+  ): boolean {
     const { boxes, mask } = scene;
     const pieces = scene.overlay ?? [];
     const overlay = pieces.flat();
@@ -254,9 +278,9 @@ export class CensorRenderer {
       target.height = H;
       // 크기가 바뀌면 재료도 그 크기로 다시 만들어야 한다
       this.invalidate();
-    }
+    } else if (scene.hold && !quick && !sync && this.holdBake(scene, s, scale)) return false;
     const ctx = target.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return false;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (withBase) ctx.drawImage(this.src, 0, 0, W, H);
@@ -265,7 +289,7 @@ export class CensorRenderer {
       this.blobs.clear();
       this.jobs.clear();
       this.alphaCvs.clear();
-      return;
+      return true;
     }
 
     // ★방식이 섞여 있어도 **한 방식당 한 번**만 오려 붙인다 (박스마다 오리면 그만큼 느려진다)
@@ -303,6 +327,7 @@ export class CensorRenderer {
        다시 칠하면 지운 덩어리가 다시 보였다). 안 그린 동안 비트맵이 바뀐 것을 판이 모르므로, 다음 획이
        손댄 사각형만 다시 쓰면 그 밖에 남은 옛 픽셀이 `bounds`(줄지 않는다) 안에서 그대로 그려진다. */
     for (const k of this.alphaCvs.keys()) if (!masked.has(k)) this.alphaCvs.delete(k);
+    return true;
   }
 
   // ── 재료 ──────────────────────────────────────────────────
@@ -515,53 +540,16 @@ export class CensorRenderer {
     quick: boolean, sync: boolean, prefix: string, mask: Mask | null, how = "steam",
   ): Set<string> {
     const used = new Set<string>();
-    const live = list.filter((b) => b.box[2] > b.box[0] && b.box[3] > b.box[1]);
-    if (!live.length) return used;
+    const { items, groups } = this.steamPlan(list, s, scale, prefix, how);
+    if (!items.length) return used;
+    const tag = how === "steam2" ? "s2|" : "";
 
-    /** 조각 하나가 화면에서 차지하는 자리 */
-    const items: SteamItem[] = live.map((b) => {
-      const [x1, y1, x2, y2] = b.box;
-      return {
-        b,
-        cx: ((x1 + x2) / 2) * scale,
-        cy: ((y1 + y2) / 2) * scale,
-        // ★음수 「범위」는 여기서 안 쓴다 — 만든 덮임을 깎는다 (`composite` 의 `erodeAlpha`)
-        w: (x2 - x1 + Math.max(0, s.expand) * 2) * scale,
-        h: (y2 - y1 + Math.max(0, s.expand) * 2) * scale,
-        rot: b.rotation ?? 0,
-      };
-    });
-    // 조각의 화면 사각형 — 닿는 조각끼리가 칠 덩어리다
-    const boxes = items.map((it) => [it.cx - it.w / 2, it.cy - it.h / 2, it.cx + it.w / 2, it.cy + it.h / 2]);
-
-    const union = (rs: number[][], slack: number) => {
-      const parent = rs.map((_, i) => i);
-      const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-      for (let i = 0; i < rs.length; i++) {
-        const a = rs[i];
-        for (let j = i + 1; j < rs.length; j++) {
-          const b = rs[j];
-          if (a[0] <= b[2] + slack && b[0] <= a[2] + slack && a[1] <= b[3] + slack && b[1] <= a[3] + slack) parent[find(i)] = find(j);
-        }
-      }
-      const groups = new Map<number, number[]>();
-      for (let i = 0; i < rs.length; i++) {
-        const r = find(i);
-        const g = groups.get(r);
-        if (g) g.push(i);
-        else groups.set(r, [i]);
-      }
-      return groups;
-    };
-
-    // ① 칠 덩어리 — 사각형이 닿는 조각끼리 (1px 틈까지). 거리 구름을 만드는 느린 일은 덩어리 열쇠로 캐시한다
+    // ① 칠 덩어리마다 덮임. 거리 구름을 만드는 느린 일은 덩어리 열쇠로 캐시한다
     const blobOf = new Map<number, string>();       // 조각 → 덩어리 열쇠
     const groupsHead = new Map<string, number>();   // 덩어리 열쇠 → 첫 조각 (씨앗은 여기서 딴다)
-    const tag = how === "steam2" ? "s2|" : "";
     let quickBaked = 0, syncBaked = 0, scheduled = 0;
     const t0 = performance.now();
-    for (const idx of union(boxes, 1).values()) {
-      const key = prefix + tag + "b|" + this.steamKey(idx.map((i) => live[i]), s, scale);
+    for (const { idx, key } of groups) {
       used.add(key);
       for (const i of idx) blobOf.set(i, key);
       groupsHead.set(key, idx[0]);
@@ -598,8 +586,62 @@ export class CensorRenderer {
     return used;
   }
 
-  /** 뒤에서 굽는 작업 — 몇 ms 씩 나눠, 한가한 틈마다 한 걸음. 다 되면 바꿔 끼우고 `onReady` */
-  private startBake(key: string, gItems: SteamItem[], s: CoverSettings, scale: number, mask: Mask | null, how: string) {
+  /** 칠 덩어리 나누기: 사각형이 닿는 조각끼리 (1px 틈까지) 한 덩어리이고, 덩어리마다 굽기 열쇠가 있다.
+   *  그리기(`drawSteam` ①)와 손을 뗀 직후의 확인(`holdBake`)이 같은 셈을 쓴다 */
+  private steamPlan(list: RenderBox[], s: CoverSettings, scale: number, prefix: string, how: string) {
+    const live = list.filter((b) => b.box[2] > b.box[0] && b.box[3] > b.box[1]);
+    /** 조각 하나가 화면에서 차지하는 자리 */
+    const items: SteamItem[] = live.map((b) => {
+      const [x1, y1, x2, y2] = b.box;
+      return {
+        b,
+        cx: ((x1 + x2) / 2) * scale,
+        cy: ((y1 + y2) / 2) * scale,
+        // ★음수 「범위」는 여기서 안 쓴다 — 만든 덮임을 깎는다 (`composite` 의 `erodeAlpha`)
+        w: (x2 - x1 + Math.max(0, s.expand) * 2) * scale,
+        h: (y2 - y1 + Math.max(0, s.expand) * 2) * scale,
+        rot: b.rotation ?? 0,
+      };
+    });
+    // 조각의 화면 사각형 — 닿는 조각끼리가 칠 덩어리다
+    const boxes = items.map((it) => [it.cx - it.w / 2, it.cy - it.h / 2, it.cx + it.w / 2, it.cy + it.h / 2]);
+    const tag = how === "steam2" ? "s2|" : "";
+    const groups: { idx: number[]; key: string }[] = [];
+    for (const idx of union(boxes, 1).values()) {
+      const key = prefix + tag + "b|" + this.steamKey(idx.map((i) => live[i]), s, scale);
+      groups.push({ idx, key });
+    }
+    return { items, groups };
+  }
+
+  /** ★★손을 뗀 직후(`scene.hold`): 새로 구울 스팀 덩어리가 있으면 **캔버스를 그대로 두고** 저해상도부터 뒤에서 굽는다
+   *    (게스트 실측 2026-12-28: 손을 떼는 이벤트 하나가 50ms. 그중 절반이 합쳐진 덩어리를 저해상도로 한 번에 굽는 일이었다).
+   *    캔버스에는 마지막으로 그은 획이 그려져 있으므로 그대로 두어도 빈 곳이 없다. 다 구워지면 `onReady` 로 무대가
+   *    다시 그리고, 그때 제 해상도 굽기를 예약한다. 구울 것이 있었으면 true */
+  private holdBake(scene: Scene, s: CoverSettings, scale: number) {
+    const lists = new Map<string, RenderBox[]>();
+    for (const b of scene.boxes) {
+      const how = b.method || s.method;
+      if (how !== "steam" && how !== "steam2") continue;
+      const at = lists.get(how);
+      if (at) at.push(b);
+      else lists.set(how, [b]);
+    }
+    let held = false;
+    for (const [how, list] of lists) {
+      const { items, groups } = this.steamPlan(list, s, scale, "", how);
+      for (const { idx, key } of groups) {
+        if (this.blobs.has(key)) continue;
+        held = true;
+        if (!this.jobs.has(key)) this.startBake(key, idx.map((i) => items[i]), s, scale, scene.mask, how, true);
+      }
+    }
+    return held;
+  }
+
+  /** 뒤에서 굽는 작업 — 몇 ms 씩 나눠, 한가한 틈마다 한 걸음. 다 되면 바꿔 끼우고 `onReady`.
+   *  `quick` 이면 저해상도다 (손을 뗀 직후, `holdBake`) */
+  private startBake(key: string, gItems: SteamItem[], s: CoverSettings, scale: number, mask: Mask | null, how: string, quick = false) {
     const job = {};
     this.jobs.set(key, job);
     const started = performance.now();
@@ -610,7 +652,7 @@ export class CensorRenderer {
       if (this.jobs.get(key) !== job) return;
       const t0 = performance.now();
       if (!bake) {
-        bake = this.prepBlob(gItems, s, scale, false, mask, how);
+        bake = this.prepBlob(gItems, s, scale, quick, mask, how);
       } else {
         // 한 걸음에 8ms 까지만 — 입력·프레임 사이에 끼어도 안 걸리게
         let done = false;
@@ -619,7 +661,7 @@ export class CensorRenderer {
           cpu += performance.now() - t0;
           this.jobs.delete(key);
           this.blobs.set(key, bake.entry);
-          console.info(`[censor] 뒤에서 제 해상도 굽기 끝: 조각 ${bake.pieces}, 걸린 시간 ${(performance.now() - started).toFixed(0)}ms (CPU ${cpu.toFixed(0)}ms)`);
+          console.info(`[censor] 뒤에서 ${quick ? "저해상도" : "제 해상도"} 굽기 끝: 조각 ${bake.pieces}, 걸린 시간 ${(performance.now() - started).toFixed(0)}ms (CPU ${cpu.toFixed(0)}ms)`);
           this.onReady?.();
           return;
         }
@@ -755,7 +797,10 @@ export class CensorRenderer {
     let phase = 0, li = 0, at = 0;
     const inside = new Uint8Array(n);
     /** 판마다 격자 · 김 자리 · 한 장의 진하기 (「진하기」가 판 수다) */
-    let plates: { m: GridMap; puffs: Puff[]; alpha: number }[] = [];
+    const plates: { m: GridMap; puffs: Puff[]; alpha: number }[] = [];
+    const alphas = layerAlphas(s.steam2Layers);
+    let depth: Float32Array | null = null;
+    let reg: ReturnType<typeof steam2RegionOf> | null = null;
     const keep = new Float32Array(n).fill(1);
     return {
       entry, pieces: gItems.length,
@@ -785,30 +830,41 @@ export class CensorRenderer {
           phase = 1;
           return false;
         }
+        /* ②~④ 거리 → 굵기 → 판마다 김 자리. ★★한 걸음에 하나씩 (`steam2Depth` 의 ★★주). 셋을 한 걸음에 몰면
+           뒤에서 굽는 걸음 하나가 50ms 를 넘어 손을 뗀 직후 화면이 한 번 멈췄다 */
         if (phase === 1) {
-          // ② 거리 · 굵기 · 판마다 김 자리
-          const reg = steam2Region(inside, map);
-          if (tex) {
-            plates = layerAlphas(s.steam2Layers).map((alpha, k) => {
-              const m = layerMap(map, k);
-              return { m, puffs: steam2Puffs(reg, m), alpha };
-            });
-          }
+          depth = steam2Depth(inside, map);
           phase = 2;
           return false;
         }
         if (phase === 2) {
-          // ③ 김 찍기 — 한 걸음에 몇 장씩
+          reg = steam2RegionOf(inside, map, depth!);
+          depth = null;
+          phase = 3;
+          return false;
+        }
+        if (phase === 3) {
+          const k = plates.length;
+          if (tex && k < alphas.length) {
+            const m = layerMap(map, k);
+            plates.push({ m, puffs: steam2Puffs(reg!, m), alpha: alphas[k] });
+            return false;
+          }
+          phase = 4;
+          return false;
+        }
+        if (phase === 4) {
+          // ⑤ 김 찍기 — 한 걸음에 몇 장씩
           const p = plates[li];
           if (p) {
             steam2Stamp(keep, p.m, p.puffs, at, at + 6, tex!, p.alpha);
             at += 6;
             if (at >= p.puffs.length) { li++; at = 0; }
           }
-          if (li >= plates.length) phase = 3;
+          if (li >= plates.length) phase = 5;
           return false;
         }
-        // ④ 덮임
+        // ⑥ 덮임
         for (let i = 0; i < n; i++) entry.cover[i] = Math.round((1 - keep[i]) * 255);
         return true;
       },

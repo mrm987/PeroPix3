@@ -46,6 +46,9 @@ export function CensorStage() {
    *  수백 번 움직임을 보내는데, 그때마다 리액트를 돌리면 스팀의 프레임 예산을 잡아먹는다 */
   const [cursorOn, setCursorOn] = useState(false);
   const cursorRef = useRef<SVGRectElement | null>(null);
+  /** 붓 미리보기를 마우스 포인터 그림(`brushCur`)으로 보이는 중인가. 포인터 그림이 창 밖으로 걸치면 Chromium 이 버리므로
+   *  그때만 그림 위의 `<rect>` 로 돌아간다 (`move` 가 정한다) */
+  const [osCursor, setOsCursor] = useState(true);
   /** 긋는 중 — 지난 자리와 지우개 여부. ★ref 다: pointermove 는 리액트 렌더를 안 기다린다.
    *  `parts` 는 이번 획에서 얼린 조각들, `partBase` 는 얼린 조각까지 칠한 픽셀, `partDirty` 는 마지막으로 얼린 후 붓이 닿은 사각형이다 (`paint` 의 ★★주) */
   const strokeRef = useRef<{
@@ -63,6 +66,8 @@ export function CensorStage() {
   const strokeStats = useRef({ n: 0, ms: [] as number[], outline: 0, draw: 0, brush: 0 });
   /** 끄는 동안 예약된 다시 그리기 (프레임당 한 번). ★마우스는 프레임보다 자주 움직임을 보낸다 */
   const rafRef = useRef(0);
+  /** 붓 획을 막 뗐다. 그 직후 한 번의 그리기는 새로 구울 덩어리가 있으면 캔버스를 그대로 둔다 (`Scene.hold`) */
+  const releasedRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 긋는 동안 보이는 칠한 칸의 윤곽 (`outlinePath`). ★ref 로 `d` 를 바로 쓴다 — 긋는 중엔 리액트가 안 돈다 */
@@ -77,6 +82,8 @@ export function CensorStage() {
   const paint = useCallback(() => {
     const cv = canvasRef.current;
     const el = imgRef.current;
+    const released = releasedRef.current;
+    releasedRef.current = false;
     if (!cv || !el) return;
     const st = useCensor.getState();
     const cur = st.cur();
@@ -122,8 +129,8 @@ export function CensorStage() {
       }
       live = toRenderBoxes(strokeDelta(mask, sr.partBase!, sr.partDirty));
       scene = { boxes: sr.baseBoxes, mask, overlay: [...sr.parts!, live], dirty: st.strokeDirty ?? undefined };
-    } else scene = { boxes: toRenderBoxes(mask), mask: mask ?? null };
-    r.draw(cv, scene, coverOf(st), (shown * dpr) / sz.w, false, st.editing, false);
+    } else scene = { boxes: toRenderBoxes(mask), mask: mask ?? null, hold: released && !st.editing };
+    const drawn = r.draw(cv, scene, coverOf(st), (shown * dpr) / sz.w, false, st.editing, false);
     if (live && sr && mask) {
       const pd = sr.partDirty;
       if (Math.max(pd.x1 - pd.x0, pd.y1 - pd.y0) >= Math.max(48, st.brushPx * 1.5)) {
@@ -139,7 +146,7 @@ export function CensorStage() {
       ss.ms.push(now - tOutline);
       ss.outline = Math.max(ss.outline, t0 - tOutline);
       ss.draw = Math.max(ss.draw, now - t0);
-    } else if (upAt.current) {
+    } else if (upAt.current && drawn) {
       // ★console.info — debug 등급은 개발자 도구 기본 필터에 안 보인다 (사용자: "콘솔창에 아무 로그도 안 찍힘")
       const sorted = [...ss.ms].sort((a, b) => a - b);
       const med = sorted[sorted.length >> 1] ?? 0, max = sorted[sorted.length - 1] ?? 0;
@@ -243,7 +250,30 @@ export function CensorStage() {
   useEffect(() => {
     if (lastPos.current) placeCursor(lastPos.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [c.brushPx, c.brushShape, cursorOn]);
+  }, [c.brushPx, c.brushShape, cursorOn, osCursor]);
+
+  const erasing = c.tool === "erase" || strokeRef.current?.erase;
+  /** 붓 한 변 (그림 픽셀). 칠하는 붓과 같은 셈이다 */
+  const bd = brushBox(0, 0, c.brushPx).d;
+  /** ★★**붓 미리보기는 마우스 포인터 그림이다** (사용자 제보 2026-12-28: 안 그리고 붓을 움직이기만 해도 느림).
+   *    앱이 그린 미리보기는 마우스가 움직일 때마다 새 화면을 만들어 합쳐야 한다 (게스트에서 움직이는 동안 앱 전체
+   *    0.47코어, 미리보기가 없으면 0.06코어). CPU 가 바쁘면 그 화면이 밀려 미리보기가 손을 늦게 따라왔다.
+   *    포인터 그림은 Windows 가 그리므로 움직여도 앱이 새로 그릴 것이 없다.
+   *    Chromium 은 128px 를 넘는 포인터 그림을 버린다. 그때는 `null` 이고 그림 위의 `<rect>` 로 돌아간다.
+   *    점(hot spot)은 붓이 칠할 사각형(`brushBox`)의 가운데 픽셀 가운데다. 칠은 그림 픽셀 단위로 붙고 포인터는 화면
+   *    픽셀 단위로 움직이므로, 크게 확대하면 칠해질 사각형과 그림 반 픽셀까지 어긋나 보인다 (사용자가 고른 안이다). */
+  const brushCur = (() => {
+    const dd = bd * scale;
+    const w = Math.max(3, Math.ceil(dd + 2));
+    if (w > 128) return null;
+    const fill = erasing ? "rgba(255,255,255,0.14)" : "rgba(255,64,96,0.22)";
+    const stroke = erasing ? "rgba(255,255,255,0.85)" : "rgba(255,64,96,0.9)";
+    // 테두리가 붓 사각형의 변 위에 걸치도록 1px 띄워 그린다 (그림 위 `<rect>` 와 같은 모양)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${w}"><rect x="1" y="1" width="${dd}" height="${dd}" rx="${c.brushShape === "round" ? dd / 2 : 0}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/></svg>`;
+    const h = Math.round(1 + ((bd >> 1) + 0.5) * scale);
+    // 버려지면 다음 것을 쓴다 (아무것도 안 보이는 것보다 십자가 낫다)
+    return { w, h, css: `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${h} ${h}, crosshair` };
+  })();
 
   const down = (e: React.PointerEvent) => {
     /* ★★**「이동」 도구는 그리지 않고 끈다** (사용자 결정 2026-09-20). 생성 쪽은 그냥 끌기로
@@ -315,6 +345,13 @@ export function CensorStage() {
     const pos = posOf(e);
     if (pos) { lastPos.current = pos; placeCursor(pos); }
     if (pos && !cursorOn) setCursorOn(true);
+    /* ★포인터 그림이 화면(창) 안에 다 들어가야 Chromium 이 쓴다. 걸치면 버리고 십자로 바꾼다. 그 전에
+       그림 위 `<rect>` 로 돌아간다 (Chromium `EventHandler::SelectCursor` 의 `frame_rect.Contains`) */
+    if (brushCur) {
+      const x = e.clientX - brushCur.h, y = e.clientY - brushCur.h, de = document.documentElement;
+      const os = x >= 1 && y >= 1 && x + brushCur.w <= de.clientWidth - 1 && y + brushCur.w <= de.clientHeight - 1;
+      if (os !== osCursor) setOsCursor(os);
+    }
     const s = strokeRef.current;
     if (!s || !pos) return;
     if (s.last && s.last.x === pos.x && s.last.y === pos.y) return;
@@ -339,8 +376,11 @@ export function CensorStage() {
       return;
     }
     if (!strokeRef.current) return;
+    /* ★★마지막 움직임이 아직 안 그려졌으면 **지금 그린다.** 손을 뗀 직후의 그리기는 캔버스에 그려진 획을 그대로 두고
+       합쳐진 덩어리를 뒤에서 굽기 때문이다 (`Scene.hold`, 게스트 실측 2026-12-28: 손을 떼는 이벤트 하나가 50ms) */
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0; paint(); }
     strokeRef.current = null;
-    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0; }
+    releasedRef.current = true;
     upAt.current = performance.now();
     // ★손을 떼면 덮개를 다시 진하게 (「들춰보기」는 끄는 동안만이다) — 그리고 제 해상도로 다시 굽는다
     useCensor.getState().strokeEnd();
@@ -355,7 +395,9 @@ export function CensorStage() {
     ? "move"
     : !editable
       ? (hover >= 0 ? "pointer" : "default")
-      : c.tool === "pan" ? "default" : c.tool === "fill" ? "crosshair" : "none";
+      : c.tool === "pan" ? "default" : c.tool === "fill" ? "crosshair"
+      // 붓 · 지우개는 포인터 그림이 곧 붓 미리보기다 (`brushCur` 의 ★★주). 못 쓸 때만 숨기고 그림 위 `<rect>` 를 쓴다
+      : osCursor && brushCur ? brushCur.css : "none";
 
   if (!im) return null;
 
@@ -363,8 +405,6 @@ export function CensorStage() {
     .map((b, i) => ({ b, i }))
     // ★낮은 신뢰도 숨김은 **보이는 것만** 거른다 (v2 주석 그대로: 실제 검열엔 영향 없음)
     .filter(({ b }) => b.manual || b.confidence >= c.floor);
-
-  const erasing = c.tool === "erase" || strokeRef.current?.erase;
 
   return (
     <div
@@ -454,11 +494,12 @@ export function CensorStage() {
           <BoxShape key={i} b={b} hot={hover === i} ok={passes(b, c.labelConf, c.conf)} scale={scale} />
         ))}
         {/* 붓 미리보기 — **눌렀을 때 칠해질 자리**를 그대로 그린다 (`brushBox`). 자리·크기·둥글기는
-            `placeCursor` 가 DOM 에 바로 쓴다 — 리액트는 이 속성들을 다시 쓰지 않는다 */}
+            `placeCursor` 가 DOM 에 바로 쓴다 — 리액트는 이 속성들을 다시 쓰지 않는다.
+            ★포인터 그림(`brushCur`)을 쓸 수 없을 때만 낸다 (128px 넘는 붓 · 창 가장자리) */}
         {/* ★「이동」 도구에서는 붓을 안 낸다 — 칠하지 않는데 칠할 자리를 보여 주면 거짓말이다
             (사용자 지적 2026-09-20) */}
         {/* ★페인트통도 붓 미리보기를 안 낸다 — 붓 크기와 상관없이 이어진 빈 곳을 채운다 */}
-        {editable && cursorOn && c.tool !== "pan" && c.tool !== "fill" && (
+        {editable && cursorOn && c.tool !== "pan" && c.tool !== "fill" && !(osCursor && brushCur) && (
           <rect
             ref={cursorRef}
             data-censor-brush

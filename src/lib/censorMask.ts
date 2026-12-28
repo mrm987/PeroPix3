@@ -95,7 +95,18 @@ export function countOn(m: Mask) {
   return n;
 }
 
-export const isEmpty = (m: Mask | null | undefined) => !m || rectEmpty(m.bounds) || countOn(m) === 0;
+/** 켜진 픽셀이 하나라도 있나. ★처음 만난 데서 멈춘다: 칠한 화면은 스토어가 바뀔 때마다 이것을 묻는데,
+ *  끝까지 세면 손을 뗄 때마다 칠한 사각형 전체를 훑었다 (게스트 실측 2026-12-28: 832×1216 대각선 획에서 10ms) */
+function anyOn(m: Mask) {
+  const { w, cells, bounds: b } = m;
+  for (let y = b.y0; y < b.y1; y++) {
+    const row = y * w;
+    for (let x = b.x0; x < b.x1; x++) if (cells[row + x]) return true;
+  }
+  return false;
+}
+
+export const isEmpty = (m: Mask | null | undefined) => !m || rectEmpty(m.bounds) || !anyOn(m);
 
 /** 그림 좌표 → 픽셀 (그림 안으로 가둔다). ★수가 아니면(그림이 아직 배치되기 전의 NaN) null */
 export function pixelAt(m: { w: number; h: number }, x: number, y: number) {

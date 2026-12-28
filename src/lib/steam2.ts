@@ -110,17 +110,25 @@ export type Steam2Region = {
 
 const gridScale = (m: GridMap) => (m.kx + m.ky) / 2;
 
-export function steam2Region(inside: Uint8Array, m: GridMap): Steam2Region {
+export const steam2Region = (inside: Uint8Array, m: GridMap): Steam2Region => steam2RegionOf(inside, m, steam2Depth(inside, m));
+
+/** `steam2Region` 의 앞 절반: 안쪽 픽셀에서 칠한 경계까지의 거리 (격자 px, 밖은 0).
+ *  ★★뒤에서 나눠 굽는 쪽(`prepBlob2`)은 두 절반을 **다른 걸음**에서 부른다 (게스트 실측 2026-12-28: 손을 뗀 직후
+ *    한 번씩 멈췄다. 거리 · 굵기 · 김 자리를 한 걸음에 몰아 55ms) */
+export function steam2Depth(inside: Uint8Array, m: GridMap): Float32Array {
   const { w, h } = m;
-  const g = gridScale(m);
   const dIn = edt(inside, w, h, 0);
   const depth = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) if (inside[i]) depth[i] = Math.sqrt(dIn[i]);
+  return depth;
+}
+
+/** `steam2Region` 의 뒤 절반: 그 자리 굵기 (`steam.localThick`) */
+export function steam2RegionOf(inside: Uint8Array, m: GridMap, depth: Float32Array): Steam2Region {
+  const { w, h } = m;
+  const g = gridScale(m);
   let R = 1;
-  for (let i = 0; i < w * h; i++) {
-    if (!inside[i]) continue;
-    depth[i] = Math.sqrt(dIn[i]);
-    if (depth[i] > R) R = depth[i];
-  }
+  for (let i = 0; i < w * h; i++) if (depth[i] > R) R = depth[i];
   const Rc = Math.max(1, capThick(R, g));
   const rl = localThick(depth, w, h, Math.ceil(Rc), Rc);
   const din = new Float32Array(w * h);
