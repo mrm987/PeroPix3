@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { coverOf, useCensor, passes, type Box } from "../../store/censor";
 import { useCensorView } from "../../store/censorView";
 import { canPan, centerPan, clampPan } from "../../lib/zoomView";
-import { brushBox, outlinePath, pixelAt, strokeDelta, toRenderBoxes } from "../../lib/censorMask";
+import { brushBox, emptyRect, grow, outlinePath, pixelAt, strokeDelta, toRenderBoxes, type Rect } from "../../lib/censorMask";
 import type { RenderBox, Scene } from "../../lib/censorRender";
 import { hitBox } from "../../lib/censorBox";
 
@@ -46,8 +46,12 @@ export function CensorStage() {
    *  수백 번 움직임을 보내는데, 그때마다 리액트를 돌리면 스팀의 프레임 예산을 잡아먹는다 */
   const [cursorOn, setCursorOn] = useState(false);
   const cursorRef = useRef<SVGRectElement | null>(null);
-  /** 긋는 중 — 지난 자리와 지우개 여부. ★ref 다: pointermove 는 리액트 렌더를 안 기다린다 */
-  const strokeRef = useRef<{ last: { x: number; y: number } | null; erase: boolean; baseBoxes?: RenderBox[] } | null>(null);
+  /** 긋는 중 — 지난 자리와 지우개 여부. ★ref 다: pointermove 는 리액트 렌더를 안 기다린다.
+   *  `parts` 는 이번 획에서 얼린 조각들, `partBase` 는 얼린 조각까지 칠한 픽셀, `partDirty` 는 마지막으로 얼린 후 붓이 닿은 사각형이다 (`paint` 의 ★★주) */
+  const strokeRef = useRef<{
+    last: { x: number; y: number } | null; erase: boolean; baseBoxes?: RenderBox[];
+    parts?: RenderBox[][]; partBase?: Uint8Array; partDirty: Rect;
+  } | null>(null);
   /** 「선택」 도구로 끄는 중 — 누른 자리와 그때의 `pan` (생성 쪽 `drag` 와 같은 모양) */
   const panRef = useRef<{ x: number; y: number; p: { x: number; y: number } } | null>(null);
   /** 커서가 마지막으로 있던 자리 (그림 픽셀) — 붓 크기가 바뀌면 그 자리에 다시 맞춘다 */
@@ -102,14 +106,32 @@ export function CensorStage() {
        저해상도로 다시 구워 조각 수만큼 느려졌다. 획 시작 전 사각형 목록은 획 동안 안 변하므로 한 번만
        만들어 둔다 (`baseBoxes`) — 그 열쇠는 구워 둔 것과 같아 굽기가 없다. 지우개 획은 얹을 수 없어
        전처럼 통째로 굽는다. (스팀 얘기다 — 나머지 방식은 비트맵을 그대로 그려 얹을 것이 없다.) */
+    /* ★★이번 획도 **조각으로 얼린다** (사용자 제보 2026-12-28: 스팀2 로 길게 그으면 렉). 획 전체를 한 델타로 넘기면
+       지금까지 그은 획 전체를 매 프레임 다시 구워, 길게 그을수록 느려졌다 (측정: 832×1216 스팀2 획 끝 30~60ms).
+       자라는 조각(`partDirty` 안에서 `partBase` 에 없던 픽셀)만 새로 만들고, 붓 지름의 1.5배(최소 48px)만큼 자라면
+       그리고 난 후에 얼린다. 얼린 조각은 같은 자리 번호로 넘어가 렌더러가 구워 둔 것을 그대로 쓴다. */
     const mask = st.paint[cur.id];
     const sr = strokeRef.current;
     let scene: Scene;
+    let live: RenderBox[] | null = null;
     if (st.editing && sr && !sr.erase && st.strokeBase && mask && st.strokeBase.cells.length === mask.cells.length) {
-      if (!sr.baseBoxes) sr.baseBoxes = toRenderBoxes({ ...mask, cells: st.strokeBase.cells });
-      scene = { boxes: sr.baseBoxes, mask, overlay: toRenderBoxes(strokeDelta(mask, st.strokeBase.cells, st.strokeDirty ?? undefined)), dirty: st.strokeDirty ?? undefined };
+      if (!sr.baseBoxes) {
+        sr.baseBoxes = toRenderBoxes({ ...mask, cells: st.strokeBase.cells });
+        sr.parts = [];
+        sr.partBase = new Uint8Array(st.strokeBase.cells);
+      }
+      live = toRenderBoxes(strokeDelta(mask, sr.partBase!, sr.partDirty));
+      scene = { boxes: sr.baseBoxes, mask, overlay: [...sr.parts!, live], dirty: st.strokeDirty ?? undefined };
     } else scene = { boxes: toRenderBoxes(mask), mask: mask ?? null };
     r.draw(cv, scene, coverOf(st), (shown * dpr) / sz.w, false, st.editing, false);
+    if (live && sr && mask) {
+      const pd = sr.partDirty;
+      if (Math.max(pd.x1 - pd.x0, pd.y1 - pd.y0) >= Math.max(48, st.brushPx * 1.5)) {
+        if (live.length) sr.parts!.push(live);
+        for (let y = pd.y0; y < pd.y1; y++) sr.partBase!.set(mask.cells.subarray(y * mask.w + pd.x0, y * mask.w + pd.x1), y * mask.w + pd.x0);
+        sr.partDirty = emptyRect();
+      }
+    }
     const now = performance.now();
     const ss = strokeStats.current;
     if (st.editing) {
@@ -210,6 +232,13 @@ export function CensorStage() {
     cr.setAttribute("height", String(d));
     cr.setAttribute("rx", String(st.brushShape === "round" ? d / 2 : 0));
   };
+  /** 붓이 `p` 에서 닿는 사각형을 `r` 에 넣는다 (`stamp` 가 `dirty` 를 넓히는 셈과 같다). 획의 한 걸음은 두 끝의 붓 사각형 안에 든다 */
+  const touch = (r: Rect, p: { x: number; y: number }) => {
+    if (!size) return;
+    const { x0, y0, d } = brushBox(p.x, p.y, useCensor.getState().brushPx);
+    grow(r, Math.max(0, x0), Math.max(0, y0), Math.min(size.w, x0 + d), Math.min(size.h, y0 + d));
+  };
+
   // ★Alt+휠로 크기를 바꾸면 마우스가 안 움직여도 커서가 그 자리에서 다시 맞는다
   useEffect(() => {
     if (lastPos.current) placeCursor(lastPos.current);
@@ -266,8 +295,9 @@ export function CensorStage() {
     const erase = c.tool === "erase";
     if (!st.strokeBegin()) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    strokeRef.current = { last: pos, erase };
+    strokeRef.current = { last: pos, erase, partDirty: emptyRect() };
     st.strokeAt(pos, null, erase);
+    touch(strokeRef.current.partDirty, pos);
     paint();
   };
 
@@ -293,6 +323,8 @@ export function CensorStage() {
        서버 왕복이 없으므로 프레임마다 불러도 손이 안 걸린다. */
     const tb = performance.now();
     useCensor.getState().strokeAt(pos, s.last, s.erase);
+    if (s.last) touch(s.partDirty, s.last);
+    touch(s.partDirty, pos);
     strokeStats.current.brush = Math.max(strokeStats.current.brush, performance.now() - tb);
     s.last = pos;
     /* ★★**프레임당 한 번만** 다시 그린다 (사용자 로그 2026-09-05: 그리는 도중 잔렉). 마우스는 초당

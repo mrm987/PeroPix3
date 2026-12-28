@@ -31,8 +31,9 @@ import {
 export type Scene = {
   boxes: RenderBox[];
   mask: Mask | null;
-  /** 끄는 동안 **이번 획이 새로 칠한 조각** (스팀). 본 목록은 구워 둔 것을 그대로 쓰고, 이것만 따로 굽는다 */
-  overlay?: RenderBox[];
+  /** 끄는 동안 **이번 획이 새로 칠한 것**을 조각으로 나눈 목록 (스팀). 본 목록은 구워 둔 것을 그대로 쓰고, 조각마다 따로 굽는다.
+   *  마지막 조각만 아직 자라는 중이고 앞 조각은 얼린 것이라, 앞 조각은 구워 둔 것을 그대로 쓴다 (`CensorStage.paint`) */
+  overlay?: RenderBox[][];
   /** 끄는 동안 **이번 획이 손댄 사각형** — 옮겨 둔 알파 판을 이 안만 다시 쓴다 (나머지 방식) */
   dirty?: Rect;
 };
@@ -232,16 +233,20 @@ export class CensorRenderer {
    *    이미 깔아 두었으므로 그 위에 덮개만 얹으면 되고, 매 프레임 원본을 다시 그리지 않아도
    *    된다. 「들춰보기」도 이 캔버스의 CSS 투명도 하나로 끝난다.
    *  ★저장할 때만 참이다 — 그때는 한 장으로 합쳐야 한다. */
-  /** `scene.overlay` — 끄는 동안 **이번 획이 새로 칠한 조각**(스팀). 본 목록은 구워 둔 것을 그대로 쓰고,
-   *  이것만 따로(열쇠 `ov|`) 저해상도로 구워 위에 얹는다. 손을 떼면 본 목록에 합쳐져 들어오므로 그때 사라진다.
-   *  ★겹친 자리는 최대값이 아니라 그냥 덧그려져 조금 밝을 수 있다 — 끄는 동안(옅게 보이는 때)뿐이다.
+  /** `scene.overlay` — 끄는 동안 **이번 획이 새로 칠한 조각들**(스팀). 본 목록은 구워 둔 것을 그대로 쓰고,
+   *  조각마다 따로(열쇠 `ov<번호>|`) 저해상도로 구워 위에 얹는다. 손을 떼면 본 목록에 합쳐져 들어오므로 그때 사라진다.
+   *  ★★조각마다 열쇠가 따로인 이유 (사용자 제보 2026-12-28: 스팀2 로 길게 그으면 렉). 획 전체를 한 덩어리로
+   *    넘기면 열쇠가 프레임마다 바뀌어 지금까지 그은 획 전체를 매 프레임 다시 구웠다 (측정: 832×1216 에서 획 끝 30~60ms).
+   *    얼린 조각은 열쇠가 그대로라 굽기가 없고, 자라는 마지막 조각만 굽는다.
+   *  ★겹친 자리는 최대값이 아니라 그냥 덧그려져 조금 밝을 수 있다 (조각이 만나는 자리도 같다). 끄는 동안(옅게 보이는 때)뿐이다.
    *  ★나머지 방식은 비트맵을 그대로 그리므로 얹을 것이 없다 — 획이 손댄 만큼만 비용이 든다. */
   draw(
     target: HTMLCanvasElement, scene: Scene, s: CoverSettings,
     scale: number, withBase = false, quick = false, sync = false,
   ) {
     const { boxes, mask } = scene;
-    const overlay = scene.overlay ?? [];
+    const pieces = scene.overlay ?? [];
+    const overlay = pieces.flat();
     const W = Math.max(1, Math.round(this.w * scale));
     const H = Math.max(1, Math.round(this.h * scale));
     if (target.width !== W || target.height !== H) {
@@ -280,11 +285,13 @@ export class CensorRenderer {
     const masked = new Set<string>();
     for (const how of new Set([...groups.keys(), ...extra.keys()])) {
       const list = groups.get(how) ?? [];
-      const ov = extra.get(how) ?? [];
       if (how === "steam" || how === "steam2") {
         for (const k of this.drawSteam(ctx, list, s, scale, quick, sync, "", mask, how)) used.add(k);
-        // ★이번 획의 델타는 제 열쇠로 따로 — 본 덩어리의 캐시를 건드리지 않는다
-        if (ov.length) for (const k of this.drawSteam(ctx, ov, s, scale, true, false, "ov|", mask, how)) used.add(k);
+        // ★이번 획의 조각은 조각마다 제 열쇠로 따로 (본 덩어리의 캐시를 건드리지 않고, 얼린 조각은 구운 것을 그대로 쓴다)
+        pieces.forEach((piece, i) => {
+          const ov = piece.filter((b) => (b.method || s.method) === how);
+          if (ov.length) for (const k of this.drawSteam(ctx, ov, s, scale, true, false, `ov${i}|`, mask, how)) used.add(k);
+        });
       }
       else if (mask) { this.drawMasked(ctx, how, mask, s, scale, W, H, scene.dirty); masked.add(how); }
     }
@@ -834,7 +841,7 @@ export class CensorRenderer {
     /* ★★스팀2 의 김 그림이 와 있어야 한다. 스팀2 는 김만으로 가리므로, 못 오면 칠한 곳이 그대로 저장된다.
        그래서 스팀2 를 쓰는 장은 저장하지 않고 실패로 돌린다 */
     const tex = await steam2Ready();
-    if (!tex && [...scene.boxes, ...(scene.overlay ?? [])].some((b) => (b.method || s.method) === "steam2")) {
+    if (!tex && [...scene.boxes, ...(scene.overlay ?? []).flat()].some((b) => (b.method || s.method) === "steam2")) {
       throw new Error("스팀2 의 김 그림을 불러오지 못해 저장하지 않았습니다");
     }
     // ★저장은 **동기**로 — 뒤에서 굽는 길을 타면 저해상도가 저장된다
